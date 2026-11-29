@@ -79,6 +79,18 @@ export const BASE = {
   jailMaxTries: 3,
 };
 
+// Oyuncu piyonlari (pewter, kucuk oyuncaklar). Istemci 3B modellerini ayni kimliklerle cizer.
+export const PIECES = [
+  { id: 'silindir', name: 'Silindir şapka' },
+  { id: 'yuksuk', name: 'Yüksük' },
+  { id: 'ordek', name: 'Ördek' },
+  { id: 'penguen', name: 'Penguen' },
+  { id: 'araba', name: 'Araba' },
+  { id: 'kopek', name: 'Köpek' },
+  { id: 'kedi', name: 'Kedi' },
+  { id: 'canta', name: 'Çanta' },
+];
+
 export const START_CASH_OPTIONS = [1000, 1500, 2000, 2500];
 
 // Sure siniri secenekleri: 10 + (oyuncu - 1) * 5 dk ile baslar, 5'er dk artar, en fazla 120 dk.

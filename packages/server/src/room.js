@@ -1,9 +1,11 @@
+const PIECE_IDS = PIECES.map((p) => p.id);
+
 // Oda: lobi, koltuklar, oyun, zamanlayicilar, bot suruculeri.
 import {
   createGame, applyAction, autoAction, legalActions, viewFor, finishByTime,
-  normalizeSettings, defaultSettings, timeLimitOptions, START_CASH_OPTIONS,
+  normalizeSettings, defaultSettings, timeLimitOptions, START_CASH_OPTIONS, PIECES,
 } from '../../engine/src/index.js';
-import { decide, generateTraits, thinkDelayMs, pickNames } from '../../ai/src/index.js';
+import { decide, generateBot, botSummary, thinkDelayMs, pickNames, ARCHETYPES, ARCHETYPE_BY_NAME } from '../../ai/src/index.js';
 
 const clampInt = (v, lo, hi, d) => {
   const n = Math.round(Number(v));
@@ -21,7 +23,7 @@ export class Room {
     this.playerCount = 4;
     const d = defaultSettings();
     this.settings = { mult: d.mult, startCash: d.startCash, timeLimitMinutes: null, houseRules: { ...d.houseRules } };
-    this.seats = []; // {kind:'human'|'bot'|'open', name, token, conn, traits, memo, connected, botControl, reclaim, graceTimer}
+    this.seats = []; // {kind:'human'|'bot'|'open', name, piece, token, conn, bot, memo, connected, botControl, reclaim, graceTimer}
     for (let i = 0; i < 6; i++) this.seats.push({ kind: 'open' });
     this.host = null; // koltuk numarasi
     this.game = null;
@@ -78,7 +80,7 @@ export class Room {
     let seat = this.seats.findIndex((s, i) => i < this.playerCount && s.kind === 'open');
     if (seat < 0) seat = this.seats.findIndex((s, i) => i < this.playerCount && s.kind === 'bot');
     if (seat < 0) return { error: 'Oda dolu.' };
-    this.seats[seat] = { kind: 'human', name, token, conn, connected: true };
+    this.seats[seat] = { kind: 'human', name, token, conn, connected: true, piece: this.freePiece(seat) };
     if (this.host == null) this.host = seat;
     this.bindConn(seat, conn);
     this.touchCleanup();
@@ -146,6 +148,8 @@ export class Room {
     switch (m.type) {
       case 'lobby.set': return this.lobbySet(seat, m);
       case 'seat.set': return this.seatSet(seat, m);
+      case 'bots.fill': return this.botsFill(seat, m);
+      case 'piece.set': return this.setPiece(seat, m);
       case 'start': return this.start(seat);
       case 'act': return this.humanAct(seat, m.action);
       case 'rematch': return this.rematch(seat);
@@ -184,14 +188,66 @@ export class Room {
     if (i < 0 || i >= this.playerCount) return this.error(seat, 'Geçersiz koltuk.');
     const cur = this.seats[i];
     if (cur.kind === 'human') return this.error(seat, 'Bu koltukta bir oyuncu var.');
-    if (m.kind === 'bot') this.seats[i] = this.makeBot();
-    else this.seats[i] = { kind: 'open' };
+    if (m.keep && m.piece && cur.kind === 'bot') {
+      const pc = this.pieceFor(m.piece, i);
+      if (pc !== m.piece) return this.error(seat, 'Bu piyon başkasında.');
+      cur.piece = pc;
+    } else if (m.kind === 'bot') {
+      this.seats[i] = this.makeBot(this.usedNames(), this.botOpts(m), this.pieceFor(m.piece, i));
+    } else if (m.piece && cur.kind === 'bot') {
+      const pc = this.pieceFor(m.piece, i);
+      if (pc !== m.piece) return this.error(seat, 'Bu piyon başkasında.');
+      cur.piece = pc;
+    } else this.seats[i] = { kind: 'open' };
     this.pushLobby();
   }
 
-  makeBot(used = this.usedNames()) {
+  // Toplu bot: bos koltuklari (replace ise tum botlari) seviye araligina gore doldurur. Seviye: 1 Çok zayıf ... 5 Çok güçlü.
+  botsFill(seat, m) {
+    if (this.started) return this.error(seat, 'Oyun başladı.');
+    if (seat !== this.host) return this.error(seat, 'Koltukları yalnızca oda sahibi değiştirebilir.');
+    const opts = this.botOpts(m);
+    for (let i = 0; i < this.playerCount; i++) {
+      const cur = this.seats[i];
+      if (cur.kind === 'open' || (m.replace && cur.kind === 'bot')) {
+        const used = this.seats.filter((x, j) => j !== i && x.kind !== 'open').map((x) => x.name);
+        this.seats[i] = this.makeBot(used, opts, this.pieceFor(null, i));
+      }
+    }
+    this.pushLobby();
+  }
+
+  botOpts(m) {
+    const o = {};
+    if (m.archetype && ARCHETYPE_BY_NAME[m.archetype]) o.archetype = m.archetype;
+    if (m.minLevel != null) o.minLevel = clampInt(m.minLevel, 1, 5, 1);
+    if (m.maxLevel != null) o.maxLevel = clampInt(m.maxLevel, 1, 5, 5);
+    return o;
+  }
+
+  // Piyon: istenen bossa o, degilse ilk bos olan
+  pieceFor(want, seatIdx) {
+    const taken = new Set(this.seats.filter((x, j) => j !== seatIdx && x.kind !== 'open' && x.piece).map((x) => x.piece));
+    if (want && PIECE_IDS.includes(want) && !taken.has(want)) return want;
+    const free = PIECE_IDS.filter((p) => !taken.has(p));
+    return free.length ? free[Math.floor(this.rand() * free.length)] : PIECE_IDS[0];
+  }
+  freePiece(seatIdx) { return this.pieceFor(null, seatIdx); }
+
+  setPiece(seat, m) {
+    if (this.started) return this.error(seat, 'Oyun başladı.');
+    const s = this.seats[seat];
+    if (!s || s.kind !== 'human') return;
+    if (!PIECE_IDS.includes(m.piece)) return this.error(seat, 'Geçersiz piyon.');
+    if (this.pieceFor(m.piece, seat) !== m.piece) return this.error(seat, 'Bu piyon başkasında.');
+    s.piece = m.piece;
+    this.pushLobby();
+  }
+
+  makeBot(used = this.usedNames(), opts = {}, piece = null) {
     const [name] = pickNames(1, this.rand, used);
-    return { kind: 'bot', name, traits: generateTraits(this.rand), memo: {}, connected: false };
+    const bot = generateBot(this.rand, opts);
+    return { kind: 'bot', name, bot, memo: {}, connected: false, piece };
   }
 
   start(seat) {
@@ -199,9 +255,10 @@ export class Room {
     if (seat !== this.host) return this.error(seat, 'Oyunu yalnızca oda sahibi başlatabilir.');
     if (this.humanSeats().length < 1) return this.error(seat, 'En az bir insan oyuncu gerekli.');
     for (let i = 0; i < this.playerCount; i++) {
-      if (this.seats[i].kind === 'open') this.seats[i] = this.makeBot();
+      if (this.seats[i].kind === 'open') this.seats[i] = this.makeBot(this.usedNames(), {}, this.pieceFor(null, i));
     }
-    const players = this.seats.slice(0, this.playerCount).map((s) => ({ name: s.name }));
+    for (let i = 0; i < this.playerCount; i++) if (!this.seats[i].piece) this.seats[i].piece = this.pieceFor(null, i);
+    const players = this.seats.slice(0, this.playerCount).map((s) => ({ name: s.name, piece: s.piece }));
     const now = Date.now();
     const settings = normalizeSettings({ ...this.settings, houseRules: { ...this.settings.houseRules }, ...(this.opts.engineSettings || {}) }, this.playerCount);
     this.game = createGame({ players, settings, seed: Math.floor(this.rand() * 2 ** 32), now });
@@ -245,7 +302,7 @@ export class Room {
       if (this.host === seat) this.reassignHost();
       this.pushLobby();
     } else {
-      Object.assign(s, { kind: 'bot', traits: generateTraits(this.rand), memo: {}, connected: false, conn: null, botControl: false });
+      Object.assign(s, { kind: 'bot', bot: generateBot(this.rand, { minLevel: 2, maxLevel: 4 }), memo: {}, connected: false, conn: null, botControl: false });
       clearTimeout(s.graceTimer);
       if (this.host === seat) this.reassignHost();
       this.afterChange(false);
@@ -313,8 +370,8 @@ export class Room {
     const untilDeadline = Math.max(0, g.deadline - now);
     if (this.isBotSeat(actor)) {
       const seat = this.seats[actor];
-      const traits = seat.traits || (seat.traits = generateTraits(this.rand)); seat.memo ||= {};
-      let delay = thinkDelayMs(traits);
+      const bot = seat.bot || (seat.bot = generateBot(this.rand)); seat.memo ||= {};
+      let delay = thinkDelayMs(bot);
       if (g.phase === 'AUCTION') delay *= 0.5;
       if (g.phase === 'DEBT') delay = Math.min(delay, 800);
       delay = Math.min(delay * this.opts.botDelayScale, untilDeadline);
@@ -329,9 +386,9 @@ export class Room {
     const g = this.game;
     if (!g || g.actor !== actor || g.phase === 'GAME_OVER') return;
     const seat = this.seats[actor];
-    seat.traits ||= generateTraits(this.rand); seat.memo ||= {};
+    seat.bot ||= generateBot(this.rand); seat.memo ||= {};
     let action = null;
-    try { action = decide(g, actor, seat.traits, this.rand, seat.memo); } catch (e) { action = null; }
+    try { action = decide(g, actor, seat.bot, this.rand, seat.memo); } catch (e) { action = null; }
     let r = action ? this.tryApply(actor, action) : null;
     if (!r || r.error) {
       const a = autoAction(g);
@@ -365,8 +422,11 @@ export class Room {
       timeOptions: timeLimitOptions(this.playerCount),
       cashOptions: START_CASH_OPTIONS,
       seats: this.seats.slice(0, this.playerCount).map((s, i) => ({
-        seat: i, kind: s.kind, name: s.name ?? null, connected: !!s.connected,
+        seat: i, kind: s.kind, name: s.name ?? null, connected: !!s.connected, piece: s.piece ?? null,
+        bot: s.kind === 'bot' && s.bot ? botSummary(s.bot) : null,
       })),
+      pieces: PIECES,
+      archetypes: ARCHETYPES.map((a) => ({ name: a.name, level: a.level })),
     };
   }
   pushLobby() { this.broadcast((i) => this.lobbyMsg(i)); }

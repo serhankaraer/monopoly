@@ -8,7 +8,7 @@ import { Room, cleanName } from './room.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.mjs': 'text/javascript; charset=utf-8',
 };
 const CODE_CHARS = 'ABCDEFGHJKLMNPRSTUVYZ23456789';
 
@@ -16,6 +16,7 @@ export function createServer({ port = 3000, host = '0.0.0.0', clientDir, roomOpt
   const here = path.dirname(fileURLToPath(import.meta.url));
   const root = clientDir || path.resolve(here, '../../client/public');
   const sharedDir = path.resolve(here, '../../engine/src');
+  const aiDir = path.resolve(here, '../../ai/src');
   const rooms = new Map();
 
   function newCode() {
@@ -41,6 +42,7 @@ export function createServer({ port = 3000, host = '0.0.0.0', clientDir, roomOpt
       let base = root;
       // Istemcinin ihtiyac duydugu paylasilan veri dosyalari (tahta, para bicimi)
       if (rel === '/shared/data.js' || rel === '/shared/util.js') { base = sharedDir; rel = rel.slice(7); }
+      else if (rel === '/shared/traits.js') { base = aiDir; rel = rel.slice(7); }
       const file = path.normalize(path.join(base, rel));
       if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
       const data = await readFile(file);

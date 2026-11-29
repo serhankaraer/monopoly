@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, applyAction, autoAction } from '../../engine/src/index.js';
-import { decide, generateTraits, normalTrait, thinkDelayMs, pickNames, NAMES, TRAIT_KEYS } from '../src/index.js';
+import { decide, generateBot, ARCHETYPES, classOf, tierOf, thinkDelayMs, pickNames, NAMES, TRAIT_KEYS } from '../src/index.js';
 
 function lcg(seed) {
   let t = seed >>> 0;
@@ -13,22 +13,50 @@ function lcg(seed) {
   };
 }
 
-test('ozellikler 1-100, ortalama ~50, normal dagilim', () => {
+test('arketipler: 12 adet, araliklar 1-100, sinif/seviye dagilimi', () => {
+  assert.equal(ARCHETYPES.length, 12);
   const r = lcg(5);
-  const xs = Array.from({ length: 5000 }, () => normalTrait(r));
-  assert.ok(xs.every((x) => x >= 1 && x <= 100 && Number.isInteger(x)));
-  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
-  assert.ok(Math.abs(mean - 50) < 2, `ortalama ${mean}`);
-  const mid = xs.filter((x) => x >= 32 && x <= 68).length / xs.length;
-  assert.ok(mid > 0.64 && mid < 0.74, `orta oran ${mid}`);
-  assert.deepEqual(Object.keys(generateTraits(r)), TRAIT_KEYS);
+  for (const a of ARCHETYPES) {
+    for (let i = 0; i < 60; i++) {
+      const b = generateBot(r, { archetype: a.name });
+      assert.deepEqual(Object.keys(b.traits), TRAIT_KEYS);
+      for (const k of TRAIT_KEYS) {
+        assert.ok(b.traits[k] >= a.ranges[k][0] && b.traits[k] <= a.ranges[k][1], `${a.name} ${k} ${b.traits[k]}`);
+        assert.ok(Number.isInteger(b.traits[k]));
+      }
+      assert.ok(b.avg >= 1 && b.avg <= 100);
+    }
+  }
+  // Rastgele dagilim: azinlik (E, D) yaklasik 2/12, cogunluk C-A
+  let low = 0;
+  const N = 3000;
+  for (let i = 0; i < N; i++) if (generateBot(r).level <= 2) low++;
+  assert.ok(Math.abs(low / N - 2 / 12) < 0.04, `dusuk oran ${low / N}`);
+});
+
+test('sinif ve kademe sinirlari', () => {
+  assert.equal(classOf(10).cls, 'E');
+  assert.equal(classOf(30).cls, 'D');
+  assert.equal(classOf(50).cls, 'C');
+  assert.equal(classOf(70).cls, 'B');
+  assert.equal(classOf(90).cls, 'A');
+  assert.equal(tierOf(15).short, 'ÇZ');
+  assert.equal(tierOf(35).short, 'Z');
+  assert.equal(tierOf(55).short, 'O');
+  assert.equal(tierOf(75).short, 'G');
+  assert.equal(tierOf(95).short, 'ÇG');
+  // seviye araligi ile uretim
+  const r = lcg(9);
+  for (let i = 0; i < 200; i++) {
+    const b = generateBot(r, { minLevel: 2, maxLevel: 4 });
+    assert.ok(b.level >= 2 && b.level <= 4);
+  }
 });
 
 test('dusunme gecikmesi 1000-3000 ms', () => {
-  assert.equal(thinkDelayMs({ thinkDelay: 1 }), 1000);
-  assert.equal(thinkDelayMs({ thinkDelay: 100 }), 3000);
-  const mid = thinkDelayMs({ thinkDelay: 50 });
-  assert.ok(mid > 1900 && mid < 2100);
+  assert.equal(thinkDelayMs({ micro: { think: 0 } }), 1000);
+  assert.equal(thinkDelayMs({ micro: { think: 1 } }), 3000);
+  assert.equal(thinkDelayMs({ micro: { think: 0.5 } }), 2000);
 });
 
 test('isimler: 100 benzersiz, secim tekrarsiz', () => {
@@ -42,7 +70,7 @@ test('isimler: 100 benzersiz, secim tekrarsiz', () => {
 // Botlar arasi tam oyun: her karar gecerli olmali, oyun bitmeli ya da sure sinirina dayanmali.
 function botGame(seed, n, settings = {}, maxSteps = 30000) {
   const rand = lcg(seed * 31 + 7);
-  const traits = Array.from({ length: n }, () => generateTraits(rand));
+  const traits = Array.from({ length: n }, () => generateBot(rand));
   const memos = Array.from({ length: n }, () => ({}));
   let s = createGame({ players: Array.from({ length: n }, (_, i) => ({ name: 'B' + i })), settings, seed, now: 0 });
   let now = 0;
@@ -87,4 +115,35 @@ test('botlar arasi oyun: gecersiz hamle yok, cogu oyun biter', () => {
 test('bot oyunu: ev kurallari farkli', () => {
   const out = botGame(77, 4, { houseRules: { freeParkingJackpot: true, doubleGoLanding: true, noBuyFirstLap: true, rentInJail: false, evenBuild: false, auction: false } });
   assert.ok(out.steps > 50);
+});
+
+// ---- Ozelliklerin gozle gorulur ve sinirli etkisi (tohumlu, deterministik)
+import { experiment } from '../tools/sim.js';
+import { blunder, jit, norm } from '../src/model.js';
+
+const meanOf = (xs) => xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
+
+test('istikrar: dusuk istikrar daha cok hata ve sapma uretir', () => {
+  const mk = (c) => norm({ traits: { cash: 50, risk: 50, liquidation: 50, setFocus: 50, build: 50, railUtil: 50, tradeFlex: 50, blocking: 50, tactics: 50, consistency: c }, micro: { favGroup: null, tempo: 0, think: 0.5 } });
+  const lo = mk(10), hi = mk(95);
+  const r = lcg(11);
+  let bl = 0, bh = 0, jl = 0, jh = 0;
+  const N = 20000;
+  for (let i = 0; i < N; i++) { if (blunder(r, lo)) bl++; if (blunder(r, hi)) bh++; jl += Math.abs(jit(r, lo)); jh += Math.abs(jit(r, hi)); }
+  assert.ok(bl > 4 * bh + 50, `hata ${bl} vs ${bh}`);
+  assert.ok(jl > 3 * jh, `sapma ${jl} vs ${jh}`);
+  assert.ok(bl / N < 0.25, 'hata orani sinirli');
+});
+
+test('ozellikler davranisi yonlendirir, oyun sonuna etkisi sinirli kalir', { timeout: 120000 }, () => {
+  // [ozellik, metrik, en az oran (yuksek/dusuk)]
+  const checks = [['build', 'builds', 1.3], ['tradeFlex', 'tradesAcc', 1.5], ['risk', 'paid', 1.3], ['tactics', 'jailStay', 1.5]];
+  for (const [k, metric, ratio] of checks) {
+    const { lo, hi } = experiment(k, 10, 95, 40, 4, 160);
+    const a = meanOf(lo.map((x) => x[metric])), b = meanOf(hi.map((x) => x[metric]));
+    const ok = metric === 'jailStay' ? b - a > 1 : b > a * ratio;
+    assert.ok(ok, `${k}.${metric}: ${a.toFixed(2)} -> ${b.toFixed(2)}`);
+    const sa = meanOf(lo.map((x) => x.share)), sb = meanOf(hi.map((x) => x.share));
+    assert.ok(Math.abs(sb - sa) < 0.25, `${k} sonuc etkisi sinirsiz: ${sa.toFixed(3)} -> ${sb.toFixed(3)}`);
+  }
 });

@@ -5,7 +5,8 @@ import { SQUARES, PROP_SQUARES, STATIONS, UTILITIES, GROUPS, BASE, timeLimitOpti
 import { DECKS, CARD_BY_ID } from './cards.js';
 import { rnd, shuffle, fmt } from './util.js';
 
-export const PHASES = ['ROLL', 'BUY', 'AUCTION', 'DEBT', 'POST', 'TRADE', 'GAME_OVER'];
+export const PHASES = ['ROLL', 'BUY', 'AUCTION', 'DEBT', 'POST', 'COMPOSE', 'TRADE', 'GAME_OVER'];
+export const MAX_COUNTERS = 3;
 
 export function defaultSettings() {
   return {
@@ -13,7 +14,8 @@ export function defaultSettings() {
     startCash: BASE.startCash,
     timeLimitMinutes: null,
     turnSeconds: 30,
-    tradeSeconds: 15,
+    tradeSeconds: 60, // gelen teklifi degerlendirme suresi
+    composeSeconds: 60, // teklif hazirlama suresi (tur suresi bu surede durur)
     houseRules: {
       freeParkingJackpot: false,
       rentInJail: true,
@@ -132,6 +134,7 @@ export function createGame({ players, settings, seed, now }) {
       pos: 0,
       inJail: false,
       jailTries: 0,
+      piece: p.piece ?? null,
       cards: [],
       bankrupt: false,
       laps: 0,
@@ -154,6 +157,7 @@ export function createGame({ players, settings, seed, now }) {
     auctionQueue: [],
     debts: [],
     trade: null,
+    compose: null,
     resume: null,
     startedAt: now ?? Date.now(),
     turnNo: 1,
@@ -209,6 +213,20 @@ function tradeItemsError(s, pid, side, items) {
 function tradeFee(s, receiver, props) {
   // Ipotekli mulk alan, ipotek degerinin %10'unu bankaya hemen oder.
   return props.reduce((sum, sq) => sum + (s.props[sq].mortgaged ? M(s, Math.ceil(mortgageValueBase(SQUARES[sq]) / 10)) : 0), 0);
+}
+
+function offerError(s, pid, a) {
+  const to = s.players[a.to];
+  if (!to || to.bankrupt || a.to === pid) return 'Geçersiz oyuncu.';
+  const give = a.give || {};
+  const get = a.get || {};
+  const e1 = tradeItemsError(s, pid, 'give', { cash: 0, ...give });
+  if (e1) return e1;
+  const e2 = tradeItemsError(s, a.to, 'get', { cash: 0, ...get });
+  if (e2) return e2;
+  const total = (give.cash || 0) + (give.props || []).length + (give.jailCards || 0) + (get.cash || 0) + (get.props || []).length + (get.jailCards || 0);
+  if (total === 0) return 'Boş teklif.';
+  return null;
 }
 
 export function validate(s, pid, a) {
@@ -299,19 +317,22 @@ export function validate(s, pid, a) {
     case 'AUTO_DEBT':
       if (s.phase !== 'DEBT' || s.debts[0].debtor !== pid) return 'Borç yok.';
       return null;
-    case 'TRADE_PROPOSE': {
+    case 'TRADE_OPEN':
       if (!manageAllowed(s, pid)) return 'Şu an takas teklif edemezsin.';
-      const to = s.players[a.to];
-      if (!to || to.bankrupt || a.to === pid) return 'Geçersiz oyuncu.';
-      const give = a.give || {};
-      const get = a.get || {};
-      const e1 = tradeItemsError(s, pid, 'give', { cash: 0, ...give });
-      if (e1) return e1;
-      const e2 = tradeItemsError(s, a.to, 'get', { cash: 0, ...get });
-      if (e2) return e2;
-      const total = (give.cash || 0) + (give.props || []).length + (give.jailCards || 0) + (get.cash || 0) + (get.props || []).length + (get.jailCards || 0);
-      if (total === 0) return 'Boş teklif.';
+      if (alive(s).length < 2) return 'Takas edecek oyuncu yok.';
       return null;
+    case 'TRADE_CLOSE':
+      if (s.phase !== 'COMPOSE' || s.actor !== pid) return 'Takas penceresi açık değil.';
+      return null;
+    case 'TRADE_PROPOSE': {
+      if (!manageAllowed(s, pid) && !(s.phase === 'COMPOSE' && s.actor === pid && s.current === pid)) return 'Şu an takas teklif edemezsin.';
+      return offerError(s, pid, a);
+    }
+    case 'TRADE_COUNTER': {
+      if (s.phase !== 'TRADE' || s.trade.to !== pid) return 'Bu teklif sana değil.';
+      if ((s.trade.counters || 0) >= MAX_COUNTERS) return 'Karşı teklif sınırına ulaşıldı.';
+      if (a.to !== s.trade.from) return 'Karşı teklif yalnızca teklifi yapana gidebilir.';
+      return offerError(s, pid, a);
     }
     case 'TRADE_ACCEPT':
     case 'TRADE_REJECT':
@@ -352,7 +373,7 @@ export function legalActions(s, pid) {
       add({ type: 'MORTGAGE', sq });
       add({ type: 'UNMORTGAGE', sq });
     }
-    if (manageAllowed(s, pid) && alive(s).length > 1) out.push({ type: 'TRADE_PROPOSE' });
+    if (manageAllowed(s, pid) && alive(s).length > 1) out.push({ type: 'TRADE_OPEN' }, { type: 'TRADE_PROPOSE' });
   };
   switch (s.phase) {
     case 'ROLL':
@@ -384,10 +405,15 @@ export function legalActions(s, pid) {
       }
       add({ type: 'DECLARE_BANKRUPT' });
       break;
+    case 'COMPOSE':
+      add({ type: 'TRADE_CLOSE' });
+      if (s.actor === pid) out.push({ type: 'TRADE_PROPOSE' });
+      break;
     case 'TRADE':
       add({ type: 'TRADE_ACCEPT' });
       add({ type: 'TRADE_REJECT' });
       add({ type: 'TRADE_CANCEL' });
+      if (s.trade.to === pid && (s.trade.counters || 0) < MAX_COUNTERS) out.push({ type: 'TRADE_COUNTER' });
       break;
     default:
   }
@@ -407,6 +433,8 @@ export function autoAction(s) {
       return { pid: s.actor, action: { type: 'PASS_BID' } };
     case 'DEBT':
       return { pid: s.actor, action: { type: 'AUTO_DEBT' } };
+    case 'COMPOSE':
+      return { pid: s.actor, action: { type: 'TRADE_CLOSE' } };
     case 'TRADE':
       return { pid: s.trade.to, action: { type: 'TRADE_REJECT' } };
     default:
@@ -460,6 +488,7 @@ export function finishByTime(state, now = Date.now()) {
   s.buy = null;
   s.auction = null;
   s.trade = null;
+  s.compose = null;
   s.debts = [];
   setPhase(s, 'GAME_OVER', null, now);
   say(s, ev, { t: 'gameover', winner: s.winner, reason: 'time', msg: `Süre doldu! Net servete göre kazanan: ${P(s, s.winner).name} (${fmt(ranked[0].worth)}).` });
@@ -585,18 +614,50 @@ function execute(s, pid, a, now, ev) {
     }
     case 'DECLARE_BANKRUPT':
       return bankrupt(s, pid, now, ev);
+    case 'TRADE_OPEN': {
+      s.compose = { from: pid, resumePhase: s.phase, resumeMs: Math.max(1000, (s.deadline ?? now) - now) };
+      setPhase(s, 'COMPOSE', pid, now, s.settings.composeSeconds);
+      return;
+    }
+    case 'TRADE_CLOSE': {
+      const c = s.compose;
+      s.compose = null;
+      s.phase = c.resumePhase;
+      s.actor = s.current;
+      s.deadline = now + c.resumeMs;
+      return;
+    }
     case 'TRADE_PROPOSE': {
+      const base = s.compose || { resumePhase: s.phase, resumeMs: Math.max(1000, (s.deadline ?? now) - now) };
       const t = {
         from: pid,
         to: a.to,
         give: { cash: a.give?.cash || 0, props: [...(a.give?.props || [])], jailCards: a.give?.jailCards || 0 },
         get: { cash: a.get?.cash || 0, props: [...(a.get?.props || [])], jailCards: a.get?.jailCards || 0 },
-        resumePhase: s.phase,
-        resumeMs: Math.max(1000, (s.deadline ?? now) - now),
+        resumePhase: base.resumePhase,
+        resumeMs: base.resumeMs,
+        counters: 0,
       };
+      s.compose = null;
       s.trade = t;
       setPhase(s, 'TRADE', a.to, now, s.settings.tradeSeconds);
       say(s, ev, { t: 'trade', pid, to: a.to, msg: `${p.name}, ${P(s, a.to).name} oyuncusuna takas teklif etti.` });
+      return;
+    }
+    case 'TRADE_COUNTER': {
+      const old = s.trade;
+      const t = {
+        from: pid,
+        to: a.to,
+        give: { cash: a.give?.cash || 0, props: [...(a.give?.props || [])], jailCards: a.give?.jailCards || 0 },
+        get: { cash: a.get?.cash || 0, props: [...(a.get?.props || [])], jailCards: a.get?.jailCards || 0 },
+        resumePhase: old.resumePhase,
+        resumeMs: old.resumeMs,
+        counters: (old.counters || 0) + 1,
+      };
+      s.trade = t;
+      setPhase(s, 'TRADE', a.to, now, s.settings.tradeSeconds);
+      say(s, ev, { t: 'counter', pid, to: a.to, msg: `${p.name}, ${P(s, a.to).name} oyuncusuna karşı teklif yaptı.` });
       return;
     }
     case 'TRADE_ACCEPT': {

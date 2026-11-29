@@ -31,4 +31,5 @@ export function parseMoney(str) {
   return Math.round(parseFloat(s.replace(/\./g, '').replace(',', '.')));
 }
 
-export const PLAYER_COLORS = ['#e63946', '#1d6fe0', '#2a9d4f', '#f4a300', '#8e44ad', '#12a8a8'];
+// Oyuncu renkleri (tasarimdaki sira): kirmizi, mavi, yesil, mor, turuncu, turkuaz
+export const PLAYER_COLORS = ['#c2362e', '#2a6fc0', '#1f8a53', '#7a52c9', '#d98a1c', '#0f9aa8'];

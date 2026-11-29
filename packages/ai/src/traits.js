@@ -1,37 +1,50 @@
-// Bot karakter ozellikleri: hepsi 1-100, normal dagilim (uclar seyrek, ortalar sik).
+// Bot karakter ozellikleri: 10 ozellik, 3 grup, 1-100 olcegi, 5 kademe.
+// Kaynak: "Monopoly Bot Tasarimi: Karakter Ozellikleri, Siniflar ve Arketipler".
 
-export const TRAIT_KEYS = [
-  'appetite', 'setFocus', 'cashBuffer', 'buildDrive', 'auctionAggr',
-  'tradeDrive', 'mortgageLine', 'jailStrategy', 'thinkDelay',
-];
+export const TRAIT_KEYS = ['cash', 'risk', 'liquidation', 'setFocus', 'build', 'railUtil', 'tradeFlex', 'blocking', 'tactics', 'consistency'];
 
 export const TRAIT_LABELS = {
-  appetite: 'Satın alma iştahı',
+  cash: 'Nakit likidite',
+  risk: 'Risk iştahı',
+  liquidation: 'Borç / ipotek yönetimi',
   setFocus: 'Set odağı',
-  cashBuffer: 'Nakit tamponu',
-  buildDrive: 'Yapılaşma hırsı',
-  auctionAggr: 'Müzayede agresifliği',
-  tradeDrive: 'Takas eğilimi',
-  mortgageLine: 'İpotek eşiği',
-  jailStrategy: 'Hapis stratejisi',
-  thinkDelay: 'Düşünme gecikmesi',
+  build: 'İnşaat hızı',
+  railUtil: 'Demiryolu & kurum',
+  tradeFlex: 'Takas esnekliği',
+  blocking: 'Engelleme',
+  tactics: 'Taktikçilik',
+  consistency: 'İstikrar',
 };
 
-// Box-Muller; ortalama 50, standart sapma 18, 1-100 araligina kirpilir.
-export function normalTrait(rand = Math.random, mean = 50, sd = 18) {
-  const u = Math.max(rand(), 1e-9);
-  const v = rand();
-  const z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-  return Math.min(100, Math.max(1, Math.round(mean + sd * z)));
-}
+export const TRAIT_GROUPS = { A: ['cash', 'risk', 'liquidation'], B: ['setFocus', 'build', 'railUtil'], C: ['tradeFlex', 'blocking', 'tactics', 'consistency'] };
+export const GROUP_LABELS = { A: 'Ekonomi ve risk', B: 'Portföy ve alan', C: 'Pazarlık ve taktik' };
 
-export function generateTraits(rand = Math.random) {
-  const t = {};
-  for (const k of TRAIT_KEYS) t[k] = normalTrait(rand);
-  return t;
-}
+// 5 kademe
+export const TIERS = [
+  { level: 1, name: 'Çok zayıf', short: 'ÇZ', min: 1, max: 20 },
+  { level: 2, name: 'Zayıf', short: 'Z', min: 21, max: 40 },
+  { level: 3, name: 'Orta', short: 'O', min: 41, max: 60 },
+  { level: 4, name: 'Güçlü', short: 'G', min: 61, max: 80 },
+  { level: 5, name: 'Çok güçlü', short: 'ÇG', min: 81, max: 100 },
+];
+export const tierOf = (v) => TIERS.find((t) => v <= t.max) || TIERS[4];
 
-// Dusunme gecikmesi 1-3 sn: ozellik 1 -> 1000 ms, 100 -> 3000 ms.
-export function thinkDelayMs(traits) {
-  return Math.round(1000 + ((traits.thinkDelay - 1) / 99) * 2000);
+// Genel sinif (ortalamaya gore)
+export const CLASSES = [
+  { cls: 'E', name: 'Acemi / Çaylak', level: 1, min: 1, max: 25 },
+  { cls: 'D', name: 'Amatör / Düzensiz', level: 2, min: 26, max: 42 },
+  { cls: 'C', name: 'Standart / Kulüp oyuncusu', level: 3, min: 43, max: 62 },
+  { cls: 'B', name: 'Uzman / Stratejist', level: 4, min: 63, max: 78 },
+  { cls: 'A', name: 'Büyük usta / Meta', level: 5, min: 79, max: 100 },
+];
+export function classOf(avg) {
+  const a = Math.round(avg);
+  return CLASSES.find((c) => a <= c.max) || CLASSES[4];
+}
+export const average = (traits) => TRAIT_KEYS.reduce((s, k) => s + traits[k], 0) / TRAIT_KEYS.length;
+
+// Dusunme gecikmesi 1-3 sn (botun kendi mikro parametresi; yoksa orta).
+export function thinkDelayMs(bot) {
+  const th = bot?.micro?.think ?? 0.5;
+  return Math.round(1000 + th * 2000);
 }

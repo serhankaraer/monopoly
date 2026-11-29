@@ -361,7 +361,7 @@ test('takas: teklif, sure duraklatma, kabul', () => {
   s = act(s, a, { type: 'TRADE_PROPOSE', to: b, give: { cash: 0, props: [1] }, get: { cash: 1_000_000, props: [6] } }, T0).state;
   assert.equal(s.phase, 'TRADE');
   assert.equal(s.actor, b);
-  assert.equal(s.deadline, T0 + 15_000);
+  assert.equal(s.deadline, T0 + 60_000);
   assert.ok(validate(s, a, { type: 'ROLL' })); // takas acikken zar yok
   const cashA = s.players[a].cash;
   const cashB = s.players[b].cash;
@@ -388,6 +388,64 @@ test('takas: bina olan gruptan mulk verilemez; reddet ve geri cek', () => {
   s = act(s, a, { type: 'TRADE_PROPOSE', to: b, give: { cash: 0, props: [3] }, get: { cash: 5, props: [] } }).state;
   s = act(s, a, { type: 'TRADE_CANCEL' }).state;
   assert.equal(s.phase, 'ROLL');
+});
+
+test('takas penceresi: acilinca tur suresi durur, 60 sn hazirlama, kapaninca kalan sure doner', () => {
+  let s = mk(3, {}, 4);
+  const a = s.current;
+  s.deadline = T0 + 20_000;
+  assert.ok(legalActions(s, a).some((x) => x.type === 'TRADE_OPEN'));
+  s = act(s, a, { type: 'TRADE_OPEN' }, T0).state;
+  assert.equal(s.phase, 'COMPOSE');
+  assert.equal(s.deadline, T0 + 60_000);
+  assert.equal(autoAction(s).action.type, 'TRADE_CLOSE');
+  assert.ok(validate(s, a, { type: 'ROLL' }));
+  s = act(s, a, { type: 'TRADE_CLOSE' }, T0 + 12_000).state;
+  assert.equal(s.phase, 'ROLL');
+  assert.equal(s.deadline, T0 + 12_000 + 20_000);
+});
+
+test('takas penceresinden teklif: tur suresi teklif sonrasi da korunur', () => {
+  let s = mk(2, {}, 4);
+  const a = s.current, b = 1 - a;
+  give(s, b, [6]);
+  s.deadline = T0 + 20_000;
+  s = act(s, a, { type: 'TRADE_OPEN' }, T0).state;
+  s = act(s, a, { type: 'TRADE_PROPOSE', to: b, give: { cash: 1_000_000, props: [] }, get: { cash: 0, props: [6] } }, T0 + 30_000).state;
+  assert.equal(s.phase, 'TRADE');
+  assert.equal(s.deadline, T0 + 30_000 + 60_000);
+  s = act(s, b, { type: 'TRADE_REJECT' }, T0 + 40_000).state;
+  assert.equal(s.phase, 'ROLL');
+  assert.equal(s.deadline, T0 + 40_000 + 20_000);
+});
+
+test('karsi teklif: roller tersine doner, en cok 3 kez, kabulde tur sahibine donulur', () => {
+  let s = mk(2, {}, 4);
+  const a = s.current, b = 1 - a;
+  give(s, a, [1]); give(s, b, [6]);
+  s = act(s, a, { type: 'TRADE_PROPOSE', to: b, give: { cash: 0, props: [1] }, get: { cash: 0, props: [6] } }).state;
+  assert.ok(legalActions(s, b).some((x) => x.type === 'TRADE_COUNTER'));
+  assert.ok(validate(s, a, { type: 'TRADE_COUNTER', to: b, give: { cash: 1, props: [] }, get: { cash: 0, props: [6] } }));
+  s = act(s, b, { type: 'TRADE_COUNTER', to: a, give: { cash: 0, props: [6] }, get: { cash: 2_000_000, props: [1] } }).state;
+  assert.equal(s.trade.from, b);
+  assert.equal(s.trade.to, a);
+  assert.equal(s.trade.counters, 1);
+  assert.equal(s.actor, a);
+  s = act(s, a, { type: 'TRADE_ACCEPT' }).state;
+  assert.equal(s.props[1].owner, b);
+  assert.equal(s.props[6].owner, a);
+  assert.equal(s.phase, 'ROLL');
+  assert.equal(s.actor, s.current);
+  // sinir
+  let t = mk(2, {}, 4);
+  const x = t.current, y = 1 - x;
+  give(t, x, [1]); give(t, y, [6]);
+  t = act(t, x, { type: 'TRADE_PROPOSE', to: y, give: { cash: 1, props: [] }, get: { cash: 0, props: [6] } }).state;
+  t = act(t, y, { type: 'TRADE_COUNTER', to: x, give: { cash: 0, props: [6] }, get: { cash: 1, props: [] } }).state;
+  t = act(t, x, { type: 'TRADE_COUNTER', to: y, give: { cash: 2, props: [] }, get: { cash: 0, props: [6] } }).state;
+  t = act(t, y, { type: 'TRADE_COUNTER', to: x, give: { cash: 0, props: [6] }, get: { cash: 3, props: [] } }).state;
+  assert.equal(t.trade.counters, 3);
+  assert.ok(validate(t, x, { type: 'TRADE_COUNTER', to: y, give: { cash: 4, props: [] }, get: { cash: 0, props: [6] } }));
 });
 
 test('takas zaman asimi otomatik red', () => {

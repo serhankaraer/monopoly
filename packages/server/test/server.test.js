@@ -251,11 +251,70 @@ test('statik dosya ve saglik ucu', async () => {
 
 test('istemci dosyalari ve paylasilan veri sunulur', async () => {
   const { app, port } = await boot();
-  for (const f of ['/', '/app.js', '/board.js', '/util.js', '/style.css', '/shared/data.js', '/shared/util.js']) {
+  for (const f of ['/', '/app.js', '/hud.js', '/scene3d.js', '/boardart.js', '/util.js', '/style.css', '/vendor/three.module.min.js', '/fonts/Jost-700-Bold.ttf', '/assets/board-base.svg', '/shared/data.js', '/shared/util.js', '/shared/traits.js']) {
     const r = await fetch(`http://127.0.0.1:${port}${f}`);
     assert.equal(r.status, 200, f);
   }
   const bad = await fetch(`http://127.0.0.1:${port}/shared/engine.js`);
   assert.equal(bad.status, 404);
+  await app.close();
+});
+
+test('lobi: piyon secimi benzersiz, bot arketipi/seviye bilgisi, toplu bot bandi', async () => {
+  const { app, port } = await boot({ botDelayScale: 0.01 });
+  const a = new Client(port);
+  await a.send({ type: 'create', name: 'Piyon', token: tok(11) });
+  await a.next((m) => m.type === 'joined');
+  let l = await a.next((m) => m.type === 'lobby');
+  assert.equal(l.pieces.length, 8);
+  assert.ok(l.seats[0].piece);
+  await a.send({ type: 'piece.set', piece: 'kedi' });
+  l = await a.next((m) => m.type === 'lobby' && m.seats[0].piece === 'kedi');
+  // toplu bot: "Çok zayıf – Orta" = seviye 1-3
+  await a.send({ type: 'bots.fill', minLevel: 1, maxLevel: 3 });
+  l = await a.next((m) => m.type === 'lobby' && m.seats.every((s) => s.kind !== 'open'));
+  for (const s of l.seats.slice(1)) {
+    assert.equal(s.kind, 'bot');
+    assert.ok(s.bot.level >= 1 && s.bot.level <= 3, `seviye ${s.bot.level}`);
+    assert.equal(Object.keys(s.bot.traits).length, 10);
+    assert.ok(s.bot.archetype && s.bot.cls);
+    assert.notEqual(s.piece, 'kedi');
+  }
+  assert.equal(new Set(l.seats.map((s) => s.piece)).size, l.seats.length);
+  // baska botun piyonunu alamaz
+  const botPiece = l.seats[1].piece;
+  await a.send({ type: 'piece.set', piece: botPiece });
+  await a.next((m) => m.type === 'error');
+  // belirli arketip
+  await a.send({ type: 'seat.set', seat: 2, kind: 'bot', archetype: 'Hesapçı Stratejist' });
+  l = await a.next((m) => m.type === 'lobby' && m.seats[2].bot?.archetype === 'Hesapçı Stratejist');
+  assert.equal(l.seats[2].bot.cls, 'A');
+  // yalnizca oda sahibi ve oyun baslayinca piyonlar oyuncu verisinde
+  await a.send({ type: 'start' });
+  const st = await a.next((m) => m.type === 'state');
+  assert.ok(st.view.players.every((p) => p.piece));
+  assert.equal(st.view.players[0].piece, 'kedi');
+  a.close();
+  await app.close();
+});
+
+test('takas penceresi: 60 sn hazirlama suresi, tur suresi durur', async () => {
+  const { app, port } = await boot({ botDelayScale: 5 });
+  const a = new Client(port);
+  await a.send({ type: 'create', name: 'Takas', token: tok(12) });
+  await a.next((m) => m.type === 'joined');
+  await a.send({ type: 'lobby.set', playerCount: 2 });
+  await a.send({ type: 'start' });
+  let st = await a.next((m) => m.type === 'state');
+  while (st.view.current !== 0) st = await a.next((m) => m.type === 'state', 20000);
+  assert.ok(st.legal.some((x) => x.type === 'TRADE_OPEN'));
+  await a.send({ type: 'act', action: { type: 'TRADE_OPEN' } });
+  st = await a.next((m) => m.type === 'state' && m.view.phase === 'COMPOSE');
+  const left = st.deadline - st.serverNow;
+  assert.ok(left > 58000 && left <= 60500, `kalan ${left}`);
+  await a.send({ type: 'act', action: { type: 'TRADE_CLOSE' } });
+  st = await a.next((m) => m.type === 'state' && m.view.phase === 'ROLL');
+  assert.ok(st.deadline - st.serverNow <= 30500);
+  a.close();
   await app.close();
 });

@@ -2,11 +2,12 @@
 // Durum JSON uyumludur; her uygulamada kopyalanir (girdi durumu degismez).
 
 import { SQUARES, PROP_SQUARES, STATIONS, UTILITIES, GROUPS, BASE, timeLimitOptions } from './data.js';
-import { DECKS, CARD_BY_ID } from './cards.js';
+import { DECKS, EXTRA_DECKS, CARD_BY_ID } from './cards.js';
 import { rnd, shuffle, fmt } from './util.js';
 
-export const PHASES = ['ROLL', 'BUY', 'AUCTION', 'DEBT', 'POST', 'COMPOSE', 'TRADE', 'GAME_OVER'];
+export const PHASES = ['ROLL', 'BUY', 'AUCTION', 'DEBT', 'POST', 'COMPOSE', 'TRADE', 'RENT', 'STAKE', 'PICK', 'GAME_OVER'];
 export const MAX_COUNTERS = 3;
+export const MAX_EXEMPT = 5;
 
 export function defaultSettings() {
   return {
@@ -16,6 +17,8 @@ export function defaultSettings() {
     turnSeconds: 30,
     tradeSeconds: 60, // gelen teklifi degerlendirme suresi
     composeSeconds: 60, // teklif hazirlama suresi (tur suresi bu surede durur)
+    houses: BASE.houses, // bankadaki ev stogu (standart 32, en fazla 1,5 kati)
+    hotels: BASE.hotels, // bankadaki otel stogu (standart 12, en fazla 1,5 kati)
     houseRules: {
       freeParkingJackpot: false,
       rentInJail: true,
@@ -24,6 +27,10 @@ export function defaultSettings() {
       noBuyFirstLap: false,
       auction: true,
       tradeLock: true, // mulklerin %70'i satin alinmadan (ya da bir renk seti tamamlanmadan) takas yok
+      buildOnLand: true, // yalnizca ayak bastigin renk grubuna, her arsaya en fazla bir bina
+      cardMult: false, // Sans/Kamu kartlarindaki tutarlar en yuksek bina seviyesiyle carpilir
+      rentExempt: false, // takasta kira muafiyeti (en fazla 5 tur) eklenebilir
+      extraCards: false, // Sans ve Kamu Fonu destelerine ek kartlar eklenir
     },
   };
 }
@@ -33,6 +40,8 @@ export function normalizeSettings(input = {}, playerCount = 2) {
   const s = { ...d, ...input, houseRules: { ...d.houseRules, ...(input.houseRules || {}) } };
   s.mult = Math.max(1, Math.round(Number(s.mult) || d.mult));
   s.startCash = Math.max(100, Math.round(Number(s.startCash) || d.startCash));
+  s.houses = Math.min(Math.round(BASE.houses * 1.5), Math.max(BASE.houses, Math.round(Number(s.houses) || d.houses)));
+  s.hotels = Math.min(Math.round(BASE.hotels * 1.5), Math.max(BASE.hotels, Math.round(Number(s.hotels) || d.hotels)));
   if (s.timeLimitMinutes != null) {
     const opts = timeLimitOptions(playerCount);
     const v = Math.round(Number(s.timeLimitMinutes));
@@ -139,11 +148,19 @@ export function createGame({ players, settings, seed, now }) {
       cards: [],
       bankrupt: false,
       laps: 0,
+      held: [], lastRent: null, // saklanan kartlar: {deck, id, kind}
+      strike: false, // kira grevi: Baslangic'tan gecene dek kira alamaz
+      noSalary: 0, // yatirim tesviki: maas alinmayacak Baslangic gecis sayisi
+      salaryBoost: false, // maas zammi: sonraki Baslangic gecisinde 2, tam inisle 4 maas
+      rentBoost: 0, // kira zammi: kalan tur
     })),
     props: {},
     decks: {},
-    housesLeft: BASE.houses,
-    hotelsLeft: BASE.hotels,
+    housesLeft: set.houses,
+    hotelsLeft: set.hotels,
+    pending: null, // RENT / STAKE / PICK fazlarinin bekleyen karari
+    buildRights: null, // {group, built:[sq]}: bu tur ayak basilan renk grubu ve o turda bina yapilan arsalar
+    exempt: [], // takasla verilen kira muafiyetleri: {payer, owner, left}
     pool: 0,
     current: 0,
     doubles: 0,
@@ -168,7 +185,8 @@ export function createGame({ players, settings, seed, now }) {
   };
   for (const i of PROP_SQUARES) s.props[i] = { owner: null, mortgaged: false, houses: 0 };
   for (const [name, cards] of Object.entries(DECKS)) {
-    s.decks[name] = { order: shuffle(cards.map((c) => c.id), s) };
+    const all = set.houseRules.extraCards ? [...cards, ...EXTRA_DECKS[name]] : cards;
+    s.decks[name] = { order: shuffle(all.map((c) => c.id), s) };
   }
   s.current = Math.floor(rnd(s) * n);
   setPhase(s, 'ROLL', s.current, s.startedAt);
@@ -221,6 +239,9 @@ function tradeItemsError(s, pid, side, items) {
     }
   }
   if (!Number.isInteger(items.cash) || items.cash < 0) return 'Geçersiz para tutarı.';
+  const ex = items.exempt || 0;
+  if (!Number.isInteger(ex) || ex < 0 || ex > MAX_EXEMPT) return `Kira muafiyeti 0-${MAX_EXEMPT} tur olmalı.`;
+  if (ex > 0 && !rules(s).rentExempt) return 'Bu odada kira muafiyeti kapalı.';
   if (!Number.isInteger(items.jailCards || 0) || (items.jailCards || 0) < 0) return 'Geçersiz kart sayısı.';
   if (items.cash > P(s, pid).cash) return 'Yeterli nakit yok.';
   if ((items.jailCards || 0) > P(s, pid).cards.length) return 'Yeterli Kodes kartı yok.';
@@ -240,7 +261,7 @@ function offerError(s, pid, a) {
   if (e1) return e1;
   const e2 = tradeItemsError(s, a.to, 'get', { cash: 0, ...get });
   if (e2) return e2;
-  const total = (give.cash || 0) + (give.props || []).length + (give.jailCards || 0) + (get.cash || 0) + (get.props || []).length + (get.jailCards || 0);
+  const total = (give.cash || 0) + (give.props || []).length + (give.jailCards || 0) + (give.exempt || 0) + (get.cash || 0) + (get.props || []).length + (get.jailCards || 0) + (get.exempt || 0);
   if (total === 0) return 'Boş teklif.';
   return null;
 }
@@ -294,6 +315,11 @@ export function validate(s, pid, a) {
       if (!ownsAll(s, pid, q.group)) return 'Renk grubunun tamamı sende değil.';
       if (GROUPS[q.group].some((i) => s.props[i].mortgaged)) return 'Grupta ipotekli mülk var.';
       if (pr.houses >= 5) return 'Zaten otel var.';
+      if (r.buildOnLand) {
+        const br = s.buildRights;
+        if (!br || br.group !== q.group) return 'Bu tur yalnızca ayak bastığın renk grubuna bina yapabilirsin.';
+        if (br.built.includes(a.sq)) return 'Bu arsaya bu tur zaten bina yaptın.';
+      }
       if (r.evenBuild && pr.houses > Math.min(...groupHouses(s, q.group))) return 'Binalar eşit dağıtılmalı.';
       if (p.cash < houseCost(s, a.sq)) return 'Yeterli nakit yok.';
       if (pr.houses < 4 && s.housesLeft <= 0) return 'Bankada ev kalmadı.';
@@ -327,6 +353,24 @@ export function validate(s, pid, a) {
       if (p.cash < unmortgageCost(s, a.sq)) return 'Yeterli nakit yok.';
       return null;
     }
+    case 'RENT_PAY':
+      if (s.phase !== 'RENT' || s.pending?.pid !== pid) return 'Kira kararı sende değil.';
+      return null;
+    case 'RENT_CARD': {
+      if (s.phase !== 'RENT' || s.pending?.pid !== pid) return 'Kira kararı sende değil.';
+      const c = p.held.find((h) => h.id === a.id);
+      if (!c || (c.kind !== 'rentFree' && c.kind !== 'rentHalf')) return 'Bu kart kira için kullanılamaz.';
+      return null;
+    }
+    case 'STOCK_BET':
+      if (s.phase !== 'STAKE' || s.pending?.pid !== pid) return 'Borsa kararı sende değil.';
+      if (!Number.isInteger(a.amount) || a.amount < 0) return 'Geçersiz tutar.';
+      if (a.amount > p.cash) return 'Nakdini aşan tutar yatıramazsın.';
+      return null;
+    case 'PICK_GROUP':
+      if (s.phase !== 'PICK' || s.pending?.pid !== pid) return 'Seçim sende değil.';
+      if (!s.pending.options.includes(a.group)) return 'Bu renk grubu seçilemez.';
+      return null;
     case 'DECLARE_BANKRUPT':
       if (s.phase !== 'DEBT' || s.debts[0].debtor !== pid) return 'İflas ilan edemezsin.';
       return null;
@@ -427,6 +471,16 @@ export function legalActions(s, pid) {
       add({ type: 'TRADE_CLOSE' });
       if (s.actor === pid) out.push({ type: 'TRADE_PROPOSE' });
       break;
+    case 'RENT':
+      add({ type: 'RENT_PAY' });
+      for (const h of p.held) add({ type: 'RENT_CARD', id: h.id });
+      break;
+    case 'STAKE':
+      if (s.pending?.pid === pid) out.push({ type: 'STOCK_BET', min: 0, max: p.cash });
+      break;
+    case 'PICK':
+      if (s.pending?.pid === pid) for (const g of s.pending.options) out.push({ type: 'PICK_GROUP', group: g });
+      break;
     case 'TRADE':
       add({ type: 'TRADE_ACCEPT' });
       add({ type: 'TRADE_REJECT' });
@@ -455,6 +509,14 @@ export function autoAction(s) {
       return { pid: s.actor, action: { type: 'TRADE_CLOSE' } };
     case 'TRADE':
       return { pid: s.trade.to, action: { type: 'TRADE_REJECT' } };
+    case 'RENT': {
+      const h = P(s, s.actor).held.find((x) => x.kind === 'rentFree') || P(s, s.actor).held.find((x) => x.kind === 'rentHalf');
+      return { pid: s.actor, action: h ? { type: 'RENT_CARD', id: h.id } : { type: 'RENT_PAY' } };
+    }
+    case 'STAKE':
+      return { pid: s.actor, action: { type: 'STOCK_BET', amount: 0 } };
+    case 'PICK':
+      return { pid: s.actor, action: { type: 'PICK_GROUP', group: s.pending.options[0] } };
     default:
       return null;
   }
@@ -507,6 +569,7 @@ export function finishByTime(state, now = Date.now()) {
   s.auction = null;
   s.trade = null;
   s.compose = null;
+  s.pending = null;
   s.debts = [];
   setPhase(s, 'GAME_OVER', null, now);
   say(s, ev, { t: 'gameover', winner: s.winner, reason: 'time', msg: `Süre doldu! Net servete göre kazanan: ${P(s, s.winner).name} (${fmt(ranked[0].worth)}).` });
@@ -541,6 +604,7 @@ function execute(s, pid, a, now, ev) {
       return endTurn(s, now, ev);
     case 'BUY': {
       const { sq, price } = s.buy;
+      if (s.buy.discount) useHeld(s, pid, 'discount', ev, `${p.name}, Kapalıçarşı pazarlığıyla ${SQUARES[sq].name} için %50 indirim aldı.`);
       p.cash -= price;
       s.props[sq].owner = pid;
       s.buy = null;
@@ -581,6 +645,7 @@ function execute(s, pid, a, now, ev) {
         s.hotelsLeft--;
         s.housesLeft += 4;
       }
+      if (s.buildRights) s.buildRights.built.push(a.sq);
       say(s, ev, { t: 'build', pid, sq: a.sq, houses: pr.houses, msg: `${p.name}, ${SQUARES[a.sq].name} mülküne ${pr.houses === 5 ? 'otel' : 'ev'} yaptı (${fmt(cost)}).` });
       s.deadline = now + s.settings.turnSeconds * 1000;
       return;
@@ -632,6 +697,45 @@ function execute(s, pid, a, now, ev) {
     }
     case 'DECLARE_BANKRUPT':
       return bankrupt(s, pid, now, ev);
+    case 'RENT_PAY': {
+      const pd = s.pending;
+      s.pending = null;
+      charge(s, pid, pd.owner, pd.amt, 'kira', ev, false);
+      return proceed(s, now, ev);
+    }
+    case 'RENT_CARD': {
+      const pd = s.pending;
+      s.pending = null;
+      const card = p.held.find((h) => h.id === a.id);
+      const amt = card.kind === 'rentFree' ? 0 : Math.ceil(pd.amt / 2);
+      useHeld(s, pid, card.kind, ev, `${p.name}, ${P(s, pd.owner).name} oyuncusuna ${card.kind === 'rentFree' ? 'kira ödemedi (kira dokunulmazlığı kartı)' : 'kirayı yarı fiyata ödedi (kira yardımı kartı)'}.`, card.id);
+      if (amt > 0) charge(s, pid, pd.owner, amt, 'kira', ev, false);
+      return proceed(s, now, ev);
+    }
+    case 'STOCK_BET': {
+      s.pending = null;
+      const S = a.amount;
+      if (S > 0) {
+        const die = 1 + Math.floor(rnd(s) * 6);
+        const win = die % 2 === 0;
+        if (win) p.cash += S;
+        else {
+          p.cash -= S;
+          if (rules(s).freeParkingJackpot) s.pool += S;
+        }
+        say(s, ev, { t: 'stock', pid, amt: S, die, win, msg: `${p.name} borsaya ${fmt(S)} yatırdı, zar ${die}: ${win ? `çift! Bankadan ${fmt(2 * S)} aldı (kâr ${fmt(S)}).` : `tek; yatırımı eridi.`}` });
+      } else {
+        say(s, ev, { t: 'stock', pid, amt: 0, msg: `${p.name} borsada işlem yapmadı.` });
+      }
+      return proceed(s, now, ev);
+    }
+    case 'PICK_GROUP': {
+      const pd = s.pending;
+      s.pending = null;
+      if (pd.kind === 'build') buildGroup(s, pid, a.group, ev);
+      else demolishGroup(s, pid, a.group, ev);
+      return proceed(s, now, ev);
+    }
     case 'TRADE_OPEN': {
       s.compose = { from: pid, resumePhase: s.phase, resumeMs: Math.max(1000, (s.deadline ?? now) - now) };
       setPhase(s, 'COMPOSE', pid, now, s.settings.composeSeconds);
@@ -650,8 +754,8 @@ function execute(s, pid, a, now, ev) {
       const t = {
         from: pid,
         to: a.to,
-        give: { cash: a.give?.cash || 0, props: [...(a.give?.props || [])], jailCards: a.give?.jailCards || 0 },
-        get: { cash: a.get?.cash || 0, props: [...(a.get?.props || [])], jailCards: a.get?.jailCards || 0 },
+        give: { cash: a.give?.cash || 0, props: [...(a.give?.props || [])], jailCards: a.give?.jailCards || 0, exempt: a.give?.exempt || 0 },
+        get: { cash: a.get?.cash || 0, props: [...(a.get?.props || [])], jailCards: a.get?.jailCards || 0, exempt: a.get?.exempt || 0 },
         resumePhase: base.resumePhase,
         resumeMs: base.resumeMs,
         counters: 0,
@@ -667,8 +771,8 @@ function execute(s, pid, a, now, ev) {
       const t = {
         from: pid,
         to: a.to,
-        give: { cash: a.give?.cash || 0, props: [...(a.give?.props || [])], jailCards: a.give?.jailCards || 0 },
-        get: { cash: a.get?.cash || 0, props: [...(a.get?.props || [])], jailCards: a.get?.jailCards || 0 },
+        give: { cash: a.give?.cash || 0, props: [...(a.give?.props || [])], jailCards: a.give?.jailCards || 0, exempt: a.give?.exempt || 0 },
+        get: { cash: a.get?.cash || 0, props: [...(a.get?.props || [])], jailCards: a.get?.jailCards || 0, exempt: a.get?.exempt || 0 },
         resumePhase: old.resumePhase,
         resumeMs: old.resumeMs,
         counters: (old.counters || 0) + 1,
@@ -690,6 +794,15 @@ function execute(s, pid, a, now, ev) {
       B.cash -= tradeFee(s, t.to, t.give.props);
       for (let i = 0; i < (t.give.jailCards || 0); i++) B.cards.push(A.cards.pop());
       for (let i = 0; i < (t.get.jailCards || 0); i++) A.cards.push(B.cards.pop());
+      // Kira muafiyeti: give.exempt -> teklifi alan, teklifi yapanin mulklerine kira odemez; get.exempt tersi.
+      const grant = (payer, owner, turns) => {
+        if (!(turns > 0)) return;
+        s.exempt = s.exempt.filter((x) => !(x.payer === payer && x.owner === owner));
+        s.exempt.push({ payer, owner, left: turns + (payer === s.current ? 1 : 0) });
+        say(s, ev, { t: 'exempt', payer, owner, turns, msg: `${P(s, payer).name}, ${P(s, owner).name} oyuncusunun tüm mülklerinde ${turns} tur kira ödemeyecek.` });
+      };
+      grant(t.to, t.from, t.give.exempt);
+      grant(t.from, t.to, t.get.exempt);
       say(s, ev, { t: 'tradeok', from: t.from, to: t.to, msg: `${B.name}, ${A.name} oyuncusunun takas teklifini kabul etti.` });
       return endTrade(s, now);
     }
@@ -765,6 +878,9 @@ function doRoll(s, now, ev) {
 }
 
 function endTurn(s, now, ev) {
+  s.buildRights = null;
+  if (cur(s).rentBoost > 0) cur(s).rentBoost--;
+  if (s.exempt.length) s.exempt = s.exempt.map((x) => (x.payer === s.current ? { ...x, left: x.left - 1 } : x)).filter((x) => x.left > 0);
   s.doubles = 0;
   s.extraRoll = false;
   s.turnEnds = false;
@@ -796,11 +912,15 @@ function proceed(s, now, ev) {
   for (let guard = 0; guard < 50; guard++) {
     if (s.phase === 'GAME_OVER') return;
     if (checkOver(s, ev, now)) return;
-    if (s.buy || s.auction) return;
+    if (s.buy || s.auction || s.pending) return;
     if (s.debts.length) {
       payAffordableDebts(s, ev);
       if (s.debts.length) {
         const d = s.debts[0];
+        // Tum varlik (nakit + ipotek degeri + bina satis degeri) borcu karsilamiyorsa kademeli satis yok: aninda iflas.
+        const owed = s.debts.filter((x) => x.debtor === d.debtor).reduce((a, x) => a + x.amt, 0);
+        const worth = liquidValue(s, d.debtor);
+        if (worth < owed) return bankrupt(s, d.debtor, now, ev, { auto: true, owed, worth });
         if (s.phase !== 'DEBT' || s.actor !== d.debtor) setPhase(s, 'DEBT', d.debtor, now);
         return;
       }
@@ -837,25 +957,37 @@ function advanceTo(s, pid, target, now, ev, opts = {}) {
   const dist = (target - from + 40) % 40;
   const passed = opts.salary !== false && from + dist >= 40;
   p.pos = target;
-  say(s, ev, { t: 'move', pid, from, to: target, passed });
+  const msg = opts.steps ? `${p.name} ${opts.steps} kare ilerleyip ${SQUARES[target].name} karesine geldi.` : undefined;
+  say(s, ev, { t: 'move', pid, from, to: target, passed, steps: opts.steps, msg });
   if (passed) {
     p.laps++;
+    p.strike = false; // kira grevi biter
     let amt = M(s, BASE.salary);
-    if (target === 0 && rules(s).doubleGoLanding) amt *= 2;
-    p.cash += amt;
-    say(s, ev, { t: 'salary', pid, amt, msg: `${p.name} Başlangıç'tan geçti ve ${fmt(amt)} aldı.` });
+    if (p.noSalary > 0) {
+      p.noSalary--;
+      say(s, ev, { t: 'nosalary', pid, msg: `${p.name} Başlangıç'tan geçti ama yatırım teşviki nedeniyle maaş alamadı${p.noSalary ? ` (${p.noSalary} geçiş daha)` : ''}.` });
+      amt = 0;
+    } else if (p.salaryBoost) {
+      p.salaryBoost = false;
+      amt *= target === 0 ? 4 : 2;
+    } else if (target === 0 && rules(s).doubleGoLanding) amt *= 2;
+    if (amt > 0) {
+      p.cash += amt;
+      say(s, ev, { t: 'salary', pid, amt, msg: `${p.name} Başlangıç'tan geçti ve ${fmt(amt)} aldı.` });
+    }
   }
 }
 
 function movePlayer(s, pid, steps, now, ev) {
   const target = (P(s, pid).pos + steps) % 40;
-  advanceTo(s, pid, target, now, ev);
+  advanceTo(s, pid, target, now, ev, { steps });
 }
 
 function sendToJail(s, pid, ev) {
   const p = P(s, pid);
   const from = p.pos;
   p.pos = 10;
+  s.buildRights = null;
   p.inJail = true;
   p.jailTries = 0;
   s.turnEnds = true;
@@ -877,6 +1009,7 @@ function charge(s, debtor, creditor, amt, reason, ev, toPool = true) {
 
 function transfer(s, debtor, creditor, amt, reason, ev, toPool) {
   P(s, debtor).cash -= amt;
+  if (reason === 'kira' && creditor != null) P(s, debtor).lastRent = { owner: creditor, amt };
   if (creditor != null) P(s, creditor).cash += amt;
   else if (toPool && rules(s).freeParkingJackpot) s.pool += amt;
   const who = P(s, debtor).name;
@@ -909,33 +1042,56 @@ function afterLiquidation(s, now, ev) {
 function land(s, pid, now, ev, ctx) {
   const p = P(s, pid);
   const q = SQUARES[p.pos];
+  if (pid === s.current) {
+    if (q.type === 'street') s.buildRights = s.buildRights && s.buildRights.group === q.group ? s.buildRights : { group: q.group, built: [] };
+    else s.buildRights = null;
+  }
   switch (q.type) {
     case 'street':
     case 'station':
     case 'utility': {
       const pr = s.props[q.i];
       if (pr.owner == null) {
-        const price = M(s, q.price);
+        const disc = p.held.some((h) => h.kind === 'discount');
+        const price = disc ? Math.floor(M(s, q.price) / 2) : M(s, q.price);
         if (rules(s).noBuyFirstLap && p.laps === 0) {
           say(s, ev, { t: 'nobuy', pid, msg: `${q.name}: ilk turda mülk alınamaz.` });
         } else if (p.cash >= price) {
-          s.buy = { pid, sq: q.i, price };
+          s.buy = { pid, sq: q.i, price, discount: disc };
           setPhase(s, 'BUY', pid, now);
         } else if (rules(s).auction) {
           startAuction(s, q.i, now, ev);
         }
       } else if (pr.owner !== pid && !pr.mortgaged) {
-        if (P(s, pr.owner).inJail && !rules(s).rentInJail) {
-          say(s, ev, { t: 'norent', pid, msg: `${P(s, pr.owner).name} Kodes'te olduğu için kira alamıyor.` });
+        const owner = P(s, pr.owner);
+        if (owner.inJail && !rules(s).rentInJail) {
+          say(s, ev, { t: 'norent', pid, msg: `${owner.name} Kodes'te olduğu için kira alamıyor.` });
+        } else if (owner.strike) {
+          say(s, ev, { t: 'norent', pid, msg: `${owner.name} kira grevinde; ${p.name} kira ödemedi.` });
         } else {
-          const sum = s.dice ? s.dice[0] + s.dice[1] : 0;
-          const rent = rentFor(s, q.i, sum, ctx);
-          charge(s, pid, pr.owner, rent, 'kira', ev, false);
+          const ex = s.exempt.find((x) => x.payer === pid && x.owner === pr.owner && x.left > 0);
+          if (ex) {
+            say(s, ev, { t: 'norent', pid, msg: `${p.name}, takas anlaşması gereği ${owner.name} oyuncusuna kira ödemedi.` });
+          } else {
+            const sum = s.dice ? s.dice[0] + s.dice[1] : 0;
+            let rent = rentFor(s, q.i, sum, ctx);
+            if (owner.rentBoost > 0) rent = Math.round(rent * 1.5);
+            if (rent > 0 && p.held.some((h) => h.kind === 'rentFree' || h.kind === 'rentHalf')) {
+              s.pending = { kind: 'rent', pid, owner: pr.owner, sq: q.i, amt: rent };
+              setPhase(s, 'RENT', pid, now);
+              return;
+            }
+            charge(s, pid, pr.owner, rent, 'kira', ev, false);
+          }
         }
       }
       return;
     }
     case 'tax':
+      if (p.held.some((h) => h.kind === 'taxFree')) {
+        useHeld(s, pid, 'taxFree', ev, `${p.name}, ${q.name} ödemedi (vergi affı kartı).`);
+        return;
+      }
       charge(s, pid, null, M(s, q.amount), q.name, ev);
       return;
     case 'chance':
@@ -955,12 +1111,21 @@ function land(s, pid, now, ev, ctx) {
   }
 }
 
-function cardText(s, card) {
+// Kart carpani: acik ise tahtadaki en yuksek bina seviyesine gore (bina yok x1 ... otel x6).
+export function cardMultiplier(s) {
+  if (!rules(s).cardMult) return 1;
+  let mx = 0;
+  for (const i of PROP_SQUARES) mx = Math.max(mx, s.props[i].houses || 0);
+  return 1 + mx;
+}
+
+export function cardText(s, card, km = 1) {
   const e = card.eff;
   return card.text
-    .replace('{a}', fmt(M(s, e.amt || 0)))
-    .replace('{h}', fmt(M(s, e.house || 0)))
-    .replace('{o}', fmt(M(s, e.hotel || 0)));
+    .replace('{a}', fmt(M(s, e.amt || 0) * km))
+    .replace('{h}', fmt(M(s, e.house || 0) * km))
+    .replace('{o}', fmt(M(s, e.hotel || 0) * km))
+    .replace('{c}', fmt((e.k === 'wealthTax' ? s.settings.startCash * s.settings.mult : M(s, e.cap || 0)) * km));
 }
 
 function drawCard(s, pid, deckName, now, ev) {
@@ -968,10 +1133,12 @@ function drawCard(s, pid, deckName, now, ev) {
   const deck = s.decks[deckName];
   const id = deck.order.shift();
   const card = CARD_BY_ID[id];
-  const text = cardText(s, card);
-  say(s, ev, { t: 'card', pid, deck: deckName, card: id, text, msg: `${p.name} ${deckName === 'chance' ? 'Şans' : 'Kamu Fonu'} kartı çekti: ${text}` });
+  const km = cardMultiplier(s);
+  const text = cardText(s, card, km);
+  say(s, ev, { t: 'card', pid, deck: deckName, card: id, text, mult: km, msg: `${p.name} ${deckName === 'chance' ? 'Şans' : 'Kamu Fonu'} kartı çekti: ${text}${km > 1 ? ` (bina çarpanı ×${km})` : ''}` });
   const e = card.eff;
   if (e.k === 'jailCard') p.cards.push({ deck: deckName, id });
+  else if (e.k === 'hold') p.held.push({ deck: deckName, id, kind: e.kind });
   else deck.order.push(id);
   switch (e.k) {
     case 'go':
@@ -1002,11 +1169,11 @@ function drawCard(s, pid, deckName, now, ev) {
       return land(s, pid, now, ev, {});
     }
     case 'gain':
-      p.cash += M(s, e.amt);
-      say(s, ev, { t: 'gain', pid, amt: M(s, e.amt), msg: `${p.name} bankadan ${fmt(M(s, e.amt))} aldı.` });
+      p.cash += M(s, e.amt) * km;
+      say(s, ev, { t: 'gain', pid, amt: M(s, e.amt) * km, msg: `${p.name} bankadan ${fmt(M(s, e.amt) * km)} aldı.` });
       return;
     case 'pay':
-      return charge(s, pid, null, M(s, e.amt), 'kart', ev);
+      return charge(s, pid, null, M(s, e.amt) * km, 'kart', ev);
     case 'jail':
       return sendToJail(s, pid, ev);
     case 'jailCard':
@@ -1016,16 +1183,203 @@ function drawCard(s, pid, deckName, now, ev) {
       for (const sq of ownedSquares(s, pid)) {
         const pr = s.props[sq];
         if (SQUARES[sq].type !== 'street') continue;
-        total += pr.houses === 5 ? M(s, e.hotel) : pr.houses * M(s, e.house);
+        total += (pr.houses === 5 ? M(s, e.hotel) : pr.houses * M(s, e.house)) * km;
       }
       return charge(s, pid, null, total, 'tamir', ev);
     }
     case 'payEach':
-      for (const o of alive(s)) if (o.id !== pid) charge(s, pid, o.id, M(s, e.amt), 'kart', ev);
+      for (const o of alive(s)) if (o.id !== pid) charge(s, pid, o.id, M(s, e.amt) * km, 'kart', ev);
       return;
     case 'collectEach':
-      for (const o of alive(s)) if (o.id !== pid) charge(s, o.id, pid, M(s, e.amt), 'kart', ev);
+      for (const o of alive(s)) if (o.id !== pid) charge(s, o.id, pid, M(s, e.amt) * km, 'kart', ev);
       return;
+    case 'hold':
+      return;
+    default:
+      return extraCard(s, pid, e, km, now, ev);
+  }
+}
+
+// Ek kartlarin etkileri (ev kurali "extraCards").
+function gainCash(s, pid, amt, ev, why) {
+  if (amt <= 0) return;
+  P(s, pid).cash += amt;
+  say(s, ev, { t: 'gain', pid, amt, msg: `${P(s, pid).name} ${why ? `${why}: ` : ''}bankadan ${fmt(amt)} aldı.` });
+}
+function useHeld(s, pid, kind, ev, msg, id) {
+  const p = P(s, pid);
+  const i = p.held.findIndex((h) => (id ? h.id === id : h.kind === kind));
+  if (i < 0) return;
+  const [c] = p.held.splice(i, 1);
+  s.decks[c.deck].order.push(c.id);
+  say(s, ev, { t: 'usecard', pid, kind: c.kind, msg });
+}
+function groupOptions(s, pid, mode) {
+  const out = [];
+  for (const [g, list] of Object.entries(GROUPS)) {
+    if (!list.every((i) => s.props[i].owner === pid)) continue;
+    if (mode === 'build') {
+      if (list.some((i) => s.props[i].mortgaged)) continue;
+      if (!list.some((i) => (s.props[i].houses < 4 && s.housesLeft > 0) || (s.props[i].houses === 4 && s.hotelsLeft > 0))) continue;
+    } else if (!list.some((i) => s.props[i].houses > 0)) continue;
+    out.push(g);
+  }
+  return out;
+}
+function buildGroup(s, pid, group, ev) {
+  const names = [];
+  for (const sq of [...GROUPS[group]].sort((a, b) => s.props[a].houses - s.props[b].houses)) {
+    const pr = s.props[sq];
+    if (pr.houses < 4 && s.housesLeft > 0) {
+      pr.houses++;
+      s.housesLeft--;
+    } else if (pr.houses === 4 && s.hotelsLeft > 0) {
+      pr.houses = 5;
+      s.hotelsLeft--;
+      s.housesLeft += 4;
+    } else continue;
+    names.push(SQUARES[sq].name);
+    say(s, ev, { t: 'build', pid, sq, houses: pr.houses, free: true });
+  }
+  say(s, ev, { t: 'freebuild', pid, msg: `${P(s, pid).name}, bina ruhsatıyla ${names.join(', ')} mülklerine bedava ${names.length ? 'bina' : '(stok bittiği için hiç bina'} dikti${names.length ? '' : ')'}.` });
+}
+function demolishGroup(s, pid, group, ev) {
+  const names = [];
+  for (const sq of GROUPS[group]) {
+    const pr = s.props[sq];
+    if (pr.houses <= 0) continue;
+    if (pr.houses === 5) {
+      s.hotelsLeft++;
+      if (s.housesLeft >= 4) {
+        s.housesLeft -= 4;
+        pr.houses = 4;
+      } else pr.houses = 0;
+    } else {
+      pr.houses--;
+      s.housesLeft++;
+    }
+    names.push(SQUARES[sq].name);
+    say(s, ev, { t: 'sell', pid, sq, amt: 0, demolished: true });
+  }
+  say(s, ev, { t: 'demolish', pid, msg: `${P(s, pid).name} oyuncusunun ${names.join(', ')} mülklerinden birer bina yıkıldı.` });
+}
+function poorest(s, ids) {
+  return ids.reduce((b, id) => (P(s, id).cash < P(s, b).cash ? id : b), ids[0]);
+}
+
+function extraCard(s, pid, e, km, now, ev) {
+  const p = P(s, pid);
+  const A = M(s, e.amt || 0) * km;
+  const others = alive(s).filter((o) => o.id !== pid).map((o) => o.id);
+  switch (e.k) {
+    case 'stock':
+      if (p.cash > 0) {
+        s.pending = { kind: 'stock', pid };
+        setPhase(s, 'STAKE', pid, now);
+      }
+      return;
+    case 'again':
+      s.extraRoll = true;
+      return;
+    case 'metro': {
+      const target = STATIONS.find((i) => i > p.pos) ?? STATIONS[0];
+      advanceTo(s, pid, target, now, ev);
+      if (s.props[target].owner == null) {
+        s.props[target].owner = pid;
+        say(s, ev, { t: 'buy', pid, sq: target, amt: 0, msg: `${p.name}, ${SQUARES[target].name} istasyonunu bedavaya aldı.` });
+        return;
+      }
+      return land(s, pid, now, ev, {});
+    }
+    case 'fwd':
+      movePlayer(s, pid, e.n, now, ev);
+      return land(s, pid, now, ev, {});
+    case 'pctLose':
+      return charge(s, pid, null, Math.min(Math.floor(p.cash * e.pct), M(s, e.cap) * km), 'kart', ev);
+    case 'pctGain':
+      return gainCash(s, pid, Math.min(Math.floor(p.cash * e.pct), M(s, e.cap) * km), ev, 'mevduat faizi');
+    case 'perProp':
+      return gainCash(s, pid, A * ownedSquares(s, pid).length, ev, 'sponsorluk');
+    case 'build':
+    case 'demolish': {
+      const mode = e.k;
+      const opts = groupOptions(s, pid, mode);
+      if (!opts.length) {
+        if (mode === 'build') return gainCash(s, pid, A, ev, 'bina ruhsatı (set yok)');
+        return charge(s, pid, null, A, 'kaçak kat', ev);
+      }
+      if (opts.length === 1) return mode === 'build' ? buildGroup(s, pid, opts[0], ev) : demolishGroup(s, pid, opts[0], ev);
+      s.pending = { kind: mode, pid, options: opts };
+      setPhase(s, 'PICK', pid, now);
+      return;
+    }
+    case 'unmortgage': {
+      const list = ownedSquares(s, pid).filter((sq) => s.props[sq].mortgaged).sort((a, b) => SQUARES[b].price - SQUARES[a].price);
+      if (!list.length) return say(s, ev, { t: 'info', pid, msg: `${p.name}'in ipotekli mülkü olmadığı için kart etkisiz kaldı.` });
+      s.props[list[0]].mortgaged = false;
+      return say(s, ev, { t: 'unmortgage', pid, sq: list[0], amt: 0, msg: `${p.name}, ${SQUARES[list[0]].name} mülkünün ipoteğini ücretsiz kaldırdı.` });
+    }
+    case 'rentBoost':
+      p.rentBoost = 3;
+      return;
+    case 'poorest': {
+      if (!others.length) return;
+      const who = poorest(s, others);
+      if (P(s, who).cash >= p.cash) return say(s, ev, { t: 'info', pid, msg: `${p.name} en az nakdi olan oyuncu olduğu için ödeme yapmadı.` });
+      return charge(s, pid, who, A, 'kart', ev);
+    }
+    case 'poorestAll': {
+      const who = poorest(s, alive(s).map((o) => o.id));
+      return gainCash(s, who, A, ev, 'dayanışma fonu');
+    }
+    case 'wealthTax':
+      return charge(s, pid, null, Math.min(Math.floor(netWorth(s, pid) * e.pct), s.settings.startCash * s.settings.mult * km), 'servet vergisi', ev);
+    case 'strike':
+      p.strike = true;
+      return;
+    case 'invest':
+      gainCash(s, pid, A, ev, 'yatırım teşviki kredisi');
+      p.noSalary = 2;
+      return;
+    case 'propTax':
+      return charge(s, pid, null, A * ownedSquares(s, pid).length, 'emlak vergisi', ev);
+    case 'heir': {
+      if (!others.length) return;
+      const who = others.reduce((b, id) => (P(s, id).cash > P(s, b).cash ? id : b), others[0]);
+      return charge(s, who, pid, A, 'kart', ev);
+    }
+    case 'salaryBoost':
+      p.salaryBoost = true;
+      return;
+    case 'lottery': {
+      const die = 1 + Math.floor(rnd(s) * 6);
+      say(s, ev, { t: 'info', pid, msg: `${p.name} piyango zarı attı: ${die}${die === 6 ? '!' : '; kazanamadı.'}` });
+      if (die === 6) gainCash(s, pid, A, ev, 'piyango');
+      return;
+    }
+    case 'amnesty':
+      for (const o of s.players) if (o.inJail) { o.inJail = false; o.jailTries = 0; }
+      return;
+    case 'perRail':
+      return gainCash(s, pid, A * ownedSquares(s, pid).filter((sq) => SQUARES[sq].type !== 'street').length, ev, 'spor sponsorluğu');
+    case 'perFree':
+      return gainCash(s, pid, A * ownedSquares(s, pid).filter((sq) => !(s.props[sq].houses > 0)).length, ev, 'gecekondu affı');
+    case 'donate':
+      return charge(s, pid, null, A, 'bağış', ev);
+    case 'rentBack': {
+      const lr = p.lastRent;
+      p.lastRent = null;
+      return gainCash(s, pid, lr ? lr.amt : A, ev, lr ? 'kira iadesi' : 'kira iadesi (ödenmiş kira yok)');
+    }
+    case 'freeProp': {
+      const free = SQUARES.filter((q) => s.props[q.i] && q.price != null && s.props[q.i].owner == null).sort((x, y) => x.price - y.price)[0];
+      if (!free) return gainCash(s, pid, A, ev, 'tapu dağıtımı');
+      s.props[free.i].owner = pid;
+      say(s, ev, { t: 'buy', pid, sq: free.i, amt: 0, msg: `${p.name}, ${free.name} mülkünü bedavaya aldı.` });
+      return;
+    }
+    case 'perMortgaged':
+      return charge(s, pid, null, A * ownedSquares(s, pid).filter((sq) => s.props[sq].mortgaged).length, 'bina denetimi', ev);
     default:
   }
 }
@@ -1084,10 +1438,23 @@ function endAuction(s, ev) {
 
 // ---------------------------------------------------------------- iflas
 
-function bankrupt(s, pid, now, ev) {
+// Bir oyuncunun borcu karsilamak icin en fazla yaratabilecegi nakit.
+function liquidValue(s, pid) {
+  let v = P(s, pid).cash;
+  for (const sq of ownedSquares(s, pid)) {
+    const pr = s.props[sq];
+    if (!pr.mortgaged) v += M(s, mortgageValueBase(SQUARES[sq]));
+    if (SQUARES[sq].type === 'street' && pr.houses > 0) v += (houseCost(s, sq) / 2) * pr.houses;
+  }
+  return v;
+}
+
+function bankrupt(s, pid, now, ev, info = {}) {
   const p = P(s, pid);
   const debt = s.debts.find((d) => d.debtor === pid);
   const creditor = debt ? debt.creditor : null;
+  const owed = info.owed ?? s.debts.filter((d) => d.debtor === pid).reduce((a, x) => a + x.amt, 0);
+  const worthBefore = info.worth ?? liquidValue(s, pid);
   // Binalar yarisina bankaya satilir.
   for (const sq of ownedSquares(s, pid)) {
     const pr = s.props[sq];
@@ -1103,7 +1470,16 @@ function bankrupt(s, pid, now, ev) {
       pr.houses = 0;
     }
   }
-  say(s, ev, { t: 'bankrupt', pid, to: creditor, msg: `${p.name} iflas etti${creditor != null ? `; varlıkları ${P(s, creditor).name} oyuncusuna geçti` : '; mülkleri bankaya döndü'}.` });
+  const props = ownedSquares(s, pid);
+  const cName = creditor != null ? P(s, creditor).name : null;
+  const head = info.auto
+    ? `${p.name}, ${fmt(owed)} ${debt?.reason === 'kira' ? 'kira ' : ''}borcunu ödeyemiyor (nakit, ipotek ve bina satışı dahil tüm varlığı ${fmt(worthBefore)}) ve anında iflas etti!`
+    : `${p.name} iflas ilan etti.`;
+  const tail =
+    creditor != null
+      ? `Tüm varlıkları (${fmt(p.cash)} nakit, ${props.length} mülk${p.cards.length ? `, ${p.cards.length} Kodes kartı` : ''}) ${cName} oyuncusuna devredildi.`
+      : `Varlıkları (${fmt(p.cash)} nakit, ${props.length} mülk) bankaya döndü${rules(s).auction && props.length ? '; mülkler müzayedeye çıkacak' : ''}.`;
+  say(s, ev, { t: 'bankrupt', pid, to: creditor, owed, worth: worthBefore, cash: p.cash, props: [...props], auto: !!info.auto, msg: `${head} ${tail}` });
   if (creditor != null) {
     const c = P(s, creditor);
     c.cash += p.cash;
@@ -1116,10 +1492,14 @@ function bankrupt(s, pid, now, ev) {
     }
     for (const c of p.cards) s.decks[c.deck].order.push(c.id);
   }
+  for (const c of p.held) s.decks[c.deck].order.push(c.id);
+  p.held = [];
+  p.strike = false;
   p.cards = [];
   p.cash = 0;
   p.bankrupt = true;
   s.debts = s.debts.filter((d) => d.debtor !== pid && d.creditor !== pid);
+  s.exempt = s.exempt.filter((x) => x.payer !== pid && x.owner !== pid);
   if (s.current === pid) s.turnEnds = true;
   s.extraRoll = false;
   if (s.phase === 'DEBT') s.phase = 'POST';

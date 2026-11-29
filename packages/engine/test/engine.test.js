@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   SQUARES, PROP_SQUARES, GROUPS, CHANCE, CHEST, BASE,
   createGame, applyAction, validate, legalActions, autoAction, nextLiquidation,
-  rentFor, netWorth, finishByTime, fmt, timeLimitOptions, normalizeSettings, tradeStatus,
+  rentFor, netWorth, finishByTime, cardMultiplier, fmt, timeLimitOptions, normalizeSettings, tradeStatus,
 } from '../src/index.js';
 
 const T0 = 1_700_000_000_000;
@@ -121,12 +121,35 @@ test('kira: sahibi olan mulke inince kira oder; nakit yetmezse borc', () => {
   // yetmeyen nakit
   let t = mk(2, {}, 7);
   give(t, b, [3]);
+  give(t, a, [39]); // ipotek degeri kirayi karsilar
   t.players[a].pos = 0;
   t.players[a].cash = 1000;
   t = act(t, a, { type: 'ROLL' }, T0, [1, 2]).state;
   assert.equal(t.phase, 'DEBT');
   assert.equal(t.actor, a);
   assert.equal(t.debts[0].amt, 4 * 50000);
+});
+
+test('iflas: tum varlik kirayi karsilamiyorsa kademeli satis olmadan aninda iflas, varlik alacaklıya gecer', () => {
+  let s = mk(3, {}, 7);
+  const a = s.current;
+  const b = (a + 1) % 3;
+  give(s, b, [39]);
+  s.props[39].houses = 0;
+  give(s, a, [1]);
+  s.players[a].pos = 30;
+  s.players[a].cash = 1000;
+  const bCash = s.players[b].cash;
+  const r = act(s, a, { type: 'ROLL' }, T0, [4, 5]); // 39: yeniköy kirasi 50 baz -> 2,5 Mn; varlik: 1000 + 1,5 Mn
+  s = r.state;
+  assert.equal(s.players[a].bankrupt, true);
+  assert.equal(s.props[1].owner, b);
+  assert.equal(s.players[b].cash, bCash + 1000);
+  const ev = r.events.find((e) => e.t === 'bankrupt');
+  assert.ok(ev && ev.auto && ev.to === b);
+  assert.match(ev.msg, /anında iflas/);
+  assert.match(ev.msg, /devredildi/);
+  assert.notEqual(s.phase, 'DEBT');
 });
 
 test('vergi, cift atinca tekrar zar, baslangic maasi', () => {
@@ -294,7 +317,7 @@ test('kodes ucreti ve kart', () => {
 });
 
 test('bina yapma: set sart, esit dagitim, bina kitligi', () => {
-  let s = mk(2, {}, 2);
+  let s = mk(2, { houseRules: { buildOnLand: false } }, 2);
   const a = s.current;
   give(s, a, [1]);
   assert.ok(validate(s, a, { type: 'BUILD', sq: 1 })); // set yok
@@ -306,19 +329,19 @@ test('bina yapma: set sart, esit dagitim, bina kitligi', () => {
   s = act(s, a, { type: 'BUILD', sq: 1 }).state;
   assert.equal(s.housesLeft, 32 - 3);
   // ipotekli mulk varsa bina yok
-  const t = mk(2, {}, 2);
+  const t = mk(2, { houseRules: { buildOnLand: false } }, 2);
   give(t, a, [1, 3]);
   t.props[3].mortgaged = true;
   assert.ok(validate(t, a, { type: 'BUILD', sq: 1 }));
   // kitlik
-  const u = mk(2, {}, 2);
+  const u = mk(2, { houseRules: { buildOnLand: false } }, 2);
   give(u, a, [1, 3]);
   u.housesLeft = 0;
   assert.ok(validate(u, a, { type: 'BUILD', sq: 1 }));
 });
 
 test('otel: 4 evden sonra, evler bankaya doner', () => {
-  let s = mk(2, {}, 2);
+  let s = mk(2, { houseRules: { buildOnLand: false } }, 2);
   const a = s.current;
   give(s, a, [1, 3]);
   s.players[a].cash = 999_999_999;
@@ -504,11 +527,11 @@ test('borc: nakit yetmezse ipotek/ev satisi ile odenir; olmazsa iflas', () => {
   const a = s.current;
   const b = 1 - a;
   give(s, b, [39]);
-  give(s, a, [1]);
+  give(s, a, [1, 3]);
   s.players[a].cash = 100_000;
   s.players[a].pos = 38;
   s.dice = [1, 0];
-  // borcu elle kur
+  // borcu elle kur (varlik: 0,1 + 1,5 + 1,5 Mn = 3,1 Mn >= 3 Mn)
   s.debts.push({ debtor: a, creditor: b, amt: 3_000_000, reason: 'kira', toPool: false });
   s.phase = 'DEBT';
   s.actor = a;
@@ -517,8 +540,22 @@ test('borc: nakit yetmezse ipotek/ev satisi ile odenir; olmazsa iflas', () => {
   assert.ok(legal.includes('DECLARE_BANKRUPT'));
   s = act(s, a, { type: 'MORTGAGE', sq: 1 }).state; // +30 baz = 1.5 Mn: yetmez
   assert.equal(s.phase, 'DEBT');
-  // baska varlik yok -> otomatik cozum iflas ettirir
-  s = act(s, a, { type: 'AUTO_DEBT' }).state;
+  s = act(s, a, { type: 'AUTO_DEBT' }).state; // kalan mulk ipotekle borc kapanir
+  assert.equal(s.players[a].bankrupt, false);
+  assert.notEqual(s.phase, 'DEBT');
+});
+
+test('borc: karsilanamayacak borc aninda iflas ettirir', () => {
+  let s = mk(2, {}, 8);
+  const a = s.current;
+  const b = 1 - a;
+  give(s, b, [39]);
+  give(s, a, [1]);
+  s.players[a].cash = 100_000;
+  s.debts.push({ debtor: a, creditor: b, amt: 3_000_000, reason: 'kira', toPool: false });
+  s.phase = 'DEBT';
+  s.actor = a;
+  s = act(s, a, { type: 'MORTGAGE', sq: 1 }).state; // 1,6 Mn < 3 Mn
   assert.equal(s.players[a].bankrupt, true);
   assert.equal(s.phase, 'GAME_OVER');
   assert.equal(s.winner, b);
@@ -717,4 +754,430 @@ test('takas kilidi: mulklerin %70\'i alinmadan ya da set tamamlanmadan takas kap
   assert.ok(tradeStatus(u).locked, 'dort istasyon renk seti degil');
   // Kural kapaliysa kilit yok
   assert.ok(!tradeStatus(mk(3, { houseRules: { tradeLock: false } })).locked);
+});
+
+test('ev dikme kurali: yalnizca ayak basilan renk grubuna, arsa basina bir bina', () => {
+  let s = mk(2, {}, 2);
+  const a = s.current;
+  give(s, a, [1, 3, 6, 8, 9]);
+  s.players[a].cash = 999_999_999;
+  assert.ok(validate(s, a, { type: 'BUILD', sq: 1 })); // hic inmedin
+  s.players[a].pos = 38;
+  s = act(s, a, { type: 'ROLL' }, T0, [1, 2]).state; // 38 + 3 = 1 (Kasimpasa)
+  assert.equal(s.players[a].pos, 1);
+  assert.ok(validate(s, a, { type: 'BUILD', sq: 6 })); // baska grup
+  s = act(s, a, { type: 'BUILD', sq: 1 }).state;
+  assert.ok(validate(s, a, { type: 'BUILD', sq: 1 })); // ayni arsa ikinci kez
+  s = act(s, a, { type: 'BUILD', sq: 3 }).state;
+  assert.ok(validate(s, a, { type: 'BUILD', sq: 3 }));
+  s = act(s, a, { type: 'END_TURN' }).state;
+  assert.equal(s.buildRights, null);
+  // kural kapaliysa serbest
+  const t = mk(2, { houseRules: { buildOnLand: false } }, 2);
+  give(t, t.current, [1, 3]);
+  assert.equal(validate(t, t.current, { type: 'BUILD', sq: 1 }), null);
+});
+
+test('bina stoku ayari: standart ile 1,5 kati arasi', () => {
+  assert.equal(normalizeSettings({ houses: 10, hotels: 3 }).houses, 32);
+  assert.equal(normalizeSettings({ houses: 10, hotels: 3 }).hotels, 12);
+  assert.equal(normalizeSettings({ houses: 500, hotels: 500 }).houses, 48);
+  assert.equal(normalizeSettings({ houses: 500, hotels: 500 }).hotels, 18);
+  const s = mk(2, { houses: 40, hotels: 15 }, 2);
+  assert.equal(s.housesLeft, 40);
+  assert.equal(s.hotelsLeft, 15);
+  assert.equal(mk(2).housesLeft, 32);
+});
+
+test('kart carpani: en yuksek bina seviyesine gore (bina yok x1 ... otel x6)', () => {
+  const base = mk(2, { houseRules: { cardMult: true } }, 3);
+  assert.equal(cardMultiplier(base), 1);
+  base.props[1].houses = 2;
+  assert.equal(cardMultiplier(base), 3);
+  base.props[3].houses = 5;
+  assert.equal(cardMultiplier(base), 6);
+  const off = mk(2, {}, 3);
+  off.props[3].houses = 5;
+  assert.equal(cardMultiplier(off), 1);
+  // kart cekildiginde tutar carpilir (c16: +150 baz)
+  let s = mk(2, { houseRules: { cardMult: true } }, 3);
+  const a = s.current;
+  s.props[3].houses = 5;
+  s.decks.chance.order = ['c16', ...s.decks.chance.order.filter((x) => x !== 'c16')];
+  s.players[a].pos = 4;
+  const c0 = s.players[a].cash;
+  const r = act(s, a, { type: 'ROLL' }, T0, [1, 2]); // 4 + 3 = 7 (Sans)
+  assert.equal(r.state.players[a].cash, c0 + 150 * 50000 * 6);
+  assert.match(r.events.find((e) => e.t === 'card').msg, /×6/);
+});
+
+test('takasta kira muafiyeti: acik kural, en fazla 5 tur, kira odenmez ve sure biter', () => {
+  let s = mk(2, { houseRules: { rentExempt: true } }, 5);
+  const a = s.current;
+  const b = 1 - a;
+  give(s, b, [39]);
+  give(s, a, [1]);
+  // kural kapaliyken yasak
+  const off = mk(2, {}, 5);
+  give(off, off.current, [1]);
+  assert.ok(validate(off, off.current, { type: 'TRADE_PROPOSE', to: 1 - off.current, give: { exempt: 2 }, get: { props: [] } }));
+  assert.ok(validate(s, a, { type: 'TRADE_PROPOSE', to: b, give: { exempt: 6 } }));
+  // a, b'nin mulklerinde 2 tur kira odemez; karsiliginda 100 bin
+  s = act(s, a, { type: 'TRADE_PROPOSE', to: b, give: { cash: 100_000 }, get: { exempt: 2 } }).state;
+  s = act(s, b, { type: 'TRADE_ACCEPT' }).state;
+  assert.deepEqual(s.exempt, [{ payer: a, owner: b, left: 3 }]); // bu tur + 2 tur
+  s.players[a].pos = 30;
+  const cash = s.players[a].cash;
+  s = act(s, a, { type: 'ROLL' }, T0, [4, 5]).state; // 39
+  assert.equal(s.players[a].cash, cash);
+  assert.equal(s.phase === 'POST' || s.phase === 'ROLL', true);
+  // tur sonunda sayac azalir
+  if (s.phase === 'POST' && !s.extraRoll) s = act(s, a, { type: 'END_TURN' }).state;
+  assert.equal(s.exempt[0].left, 2);
+});
+
+// ---- ek kartlar
+const withCard = (s, deck, id) => {
+  s.decks[deck].order = [id, ...s.decks[deck].order.filter((x) => x !== id)];
+};
+const drawAt = (s, a, sq, deck, id, dice = [1, 2]) => {
+  withCard(s, deck, id);
+  s.players[a].pos = sq - dice[0] - dice[1];
+  if (s.players[a].pos < 0) s.players[a].pos += 40;
+  return act(s, a, { type: 'ROLL' }, T0, dice);
+};
+const xs = (seed = 3, rules = {}) => mk(2, { houseRules: { extraCards: true, ...rules } }, seed);
+
+test('ek kartlar: kural kapaliyken deste 16, aciksa 32', () => {
+  assert.equal(mk(2).decks.chance.order.length, 16);
+  const s = xs();
+  assert.equal(s.decks.chance.order.length, 32);
+  assert.equal(s.decks.chest.order.length, 32);
+});
+
+test('ek kart: kira dokunulmazligi ile kira atlanir (RENT fazi)', () => {
+  let s = xs();
+  const a = s.current, b = 1 - a;
+  s.players[a].held.push({ deck: 'chance', id: 'x1', kind: 'rentFree' });
+  give(s, b, [39]);
+  s.players[a].pos = 30;
+  const cash = s.players[a].cash;
+  s = act(s, a, { type: 'ROLL' }, T0, [4, 5]).state;
+  assert.equal(s.phase, 'RENT');
+  assert.equal(s.pending.amt, rentFor(s, 39, 9));
+  assert.ok(legalActions(s, a).some((x) => x.type === 'RENT_CARD'));
+  s = act(s, a, { type: 'RENT_CARD', id: 'x1' }).state;
+  assert.equal(s.players[a].cash, cash);
+  assert.equal(s.players[a].held.length, 0);
+  assert.ok(s.decks.chance.order.includes('x1'));
+  assert.notEqual(s.phase, 'RENT');
+  // yarim kira
+  let t = xs();
+  const a2 = t.current, b2 = 1 - a2;
+  t.players[a2].held.push({ deck: 'chest', id: 'y8', kind: 'rentHalf' });
+  give(t, b2, [39]);
+  t.players[a2].pos = 30;
+  const c2 = t.players[a2].cash;
+  t = act(t, a2, { type: 'ROLL' }, T0, [4, 5]).state;
+  const full = t.pending.amt;
+  t = act(t, a2, { type: 'RENT_CARD', id: 'y8' }).state;
+  assert.equal(t.players[a2].cash, c2 - full / 2);
+  // karti kullanmadan ode
+  let u = xs();
+  const a3 = u.current;
+  u.players[a3].held.push({ deck: 'chance', id: 'x1', kind: 'rentFree' });
+  give(u, 1 - a3, [39]);
+  u.players[a3].pos = 30;
+  u = act(u, a3, { type: 'ROLL' }, T0, [4, 5]).state;
+  const c3 = u.players[a3].cash;
+  const due = u.pending.amt;
+  u = act(u, a3, { type: 'RENT_PAY' }).state;
+  assert.equal(u.players[a3].cash, c3 - due);
+  assert.equal(u.players[a3].held.length, 1);
+});
+
+test('ek kart: borsa spekulasyonu tutar secer, cift kazanir tek kaybeder', () => {
+  let s = xs(5);
+  const a = s.current;
+  s = drawAt(s, a, 7, 'chance', 'x2').state;
+  assert.equal(s.phase, 'STAKE');
+  assert.ok(validate(s, a, { type: 'STOCK_BET', amount: s.players[a].cash + 1 }));
+  const c0 = s.players[a].cash;
+  const r = act(s, a, { type: 'STOCK_BET', amount: 1_000_000 });
+  const ev = r.events.find((e) => e.t === 'stock');
+  assert.equal(r.state.players[a].cash, c0 + (ev.win ? 1_000_000 : -1_000_000));
+  assert.notEqual(r.state.phase, 'STAKE');
+  // 0 tutar = islem yok
+  let t = xs(5);
+  const a2 = t.current;
+  t = drawAt(t, a2, 7, 'chance', 'x2').state;
+  const c1 = t.players[a2].cash;
+  t = act(t, a2, { type: 'STOCK_BET', amount: 0 }).state;
+  assert.equal(t.players[a2].cash, c1);
+});
+
+test('ek kart: bir daha zar, 5 ileri, metro (sahipsiz istasyon bedava)', () => {
+  let s = xs(); const a = s.current;
+  s = drawAt(s, a, 7, 'chance', 'x3').state;
+  assert.equal(s.extraRoll, true);
+  assert.equal(s.phase, 'POST');
+  let t = xs(); const a2 = t.current;
+  t = drawAt(t, a2, 7, 'chance', 'x5').state;
+  assert.equal(t.players[a2].pos, 12);
+  let u = xs(); const a3 = u.current;
+  u = drawAt(u, a3, 7, 'chance', 'x4').state;
+  assert.equal(u.players[a3].pos, 15);
+  assert.equal(u.props[15].owner, a3);
+});
+
+test('ek kart: hirsizlik, mevduat, sponsorluk, kart carpani ile', () => {
+  let s = xs(); const a = s.current;
+  s.players[a].cash = 10_000_000;
+  const r = drawAt(s, a, 7, 'chance', 'x8');
+  assert.equal(r.state.players[a].cash, 9_000_000);
+  let t = xs(); const a2 = t.current;
+  t.players[a2].cash = 200_000_000; // %10 = 20 Mn > ust sinir 100 baz = 5 Mn
+  t = drawAt(t, a2, 7, 'chance', 'x9').state;
+  assert.equal(t.players[a2].cash, 205_000_000);
+  // carpanli
+  let u = xs(3, { cardMult: true }); const a3 = u.current;
+  u.props[3].houses = 1; // x2
+  give(u, a3, [1, 5]);
+  u.players[a3].cash = 1_000_000;
+  u = drawAt(u, a3, 7, 'chance', 'x10').state;
+  assert.equal(u.players[a3].cash, 1_000_000 + 5 * 50000 * 2 * 2);
+});
+
+test('ek kart: bina ruhsati secimle bedava bina, yikma, set yoksa baz tutar', () => {
+  let s = xs(); const a = s.current;
+  give(s, a, [1, 3]);
+  s = drawAt(s, a, 7, 'chance', 'x11').state; // tek set: otomatik
+  assert.equal(s.props[1].houses, 1);
+  assert.equal(s.props[3].houses, 1);
+  assert.equal(s.housesLeft, 30);
+  // iki set: secim fazi
+  let t = xs(); const a2 = t.current;
+  give(t, a2, [1, 3, 6, 8, 9]);
+  t = drawAt(t, a2, 7, 'chance', 'x11').state;
+  assert.equal(t.phase, 'PICK');
+  assert.deepEqual(t.pending.options.sort(), ['brown', 'lightblue']);
+  assert.ok(validate(t, a2, { type: 'PICK_GROUP', group: 'red' }));
+  t = act(t, a2, { type: 'PICK_GROUP', group: 'lightblue' }).state;
+  assert.equal(t.props[6].houses + t.props[8].houses + t.props[9].houses, 3);
+  assert.equal(t.props[1].houses, 0);
+  assert.notEqual(t.phase, 'PICK');
+  // set yok -> 20 baz
+  let u = xs(); const a3 = u.current;
+  const c = u.players[a3].cash;
+  u = drawAt(u, a3, 7, 'chance', 'x11').state;
+  assert.equal(u.players[a3].cash, c + 20 * 50000);
+  // yikma
+  let v = xs(); const a4 = v.current;
+  give(v, a4, [1, 3]);
+  v.props[1].houses = 2; v.props[3].houses = 2; v.housesLeft = 28;
+  v = drawAt(v, a4, 7, 'chance', 'x12').state;
+  assert.equal(v.props[1].houses, 1);
+  assert.equal(v.props[3].houses, 1);
+  assert.equal(v.housesLeft, 30);
+  // binasi yok -> ceza
+  let w = xs(); const a5 = w.current;
+  const c5 = w.players[a5].cash;
+  w = drawAt(w, a5, 7, 'chance', 'x12').state;
+  assert.equal(w.players[a5].cash, c5 - 20 * 50000);
+});
+
+test('ek kart: faiz affi, kira zammi, hayirseverlik, indirim', () => {
+  let s = xs(); const a = s.current;
+  give(s, a, [1, 39]); s.props[39].mortgaged = true; s.props[1].mortgaged = true;
+  s = drawAt(s, a, 7, 'chance', 'x14').state;
+  assert.equal(s.props[39].mortgaged, false);
+  assert.equal(s.props[1].mortgaged, true);
+  let t = xs(); const a2 = t.current, b2 = 1 - a2;
+  t = drawAt(t, a2, 7, 'chance', 'x15').state;
+  assert.equal(t.players[a2].rentBoost, 3);
+  give(t, a2, [39]);
+  t = act(t, a2, { type: 'END_TURN' }).state;
+  assert.equal(t.players[a2].rentBoost, 2);
+  t.players[b2].pos = 30;
+  const cb = t.players[b2].cash, ca = t.players[a2].cash;
+  t = act(t, b2, { type: 'ROLL' }, T0, [4, 5]).state;
+  assert.equal(t.players[a2].cash, ca + Math.round(50 * 50000 * 1.5));
+  assert.equal(t.players[b2].cash, cb - Math.round(50 * 50000 * 1.5));
+  // hayirseverlik: en fakire 30 baz
+  let u = xs(); const a3 = u.current, b3 = 1 - a3;
+  u.players[b3].cash = 1_000_000;
+  const ca3 = u.players[a3].cash;
+  u = drawAt(u, a3, 7, 'chance', 'x16').state;
+  assert.equal(u.players[a3].cash, ca3 - 30 * 50000);
+  assert.equal(u.players[b3].cash, 1_000_000 + 30 * 50000);
+  // kendisi en fakirse odeme yok
+  let v = xs(); const a4 = v.current;
+  v.players[a4].cash = 100;
+  v = drawAt(v, a4, 7, 'chance', 'x16').state;
+  assert.equal(v.players[a4].cash, 100);
+  // pazarlik indirimi
+  let w = xs(); const a5 = w.current;
+  w = drawAt(w, a5, 7, 'chance', 'x17').state;
+  assert.equal(w.players[a5].held[0].kind, 'discount');
+  w = act(w, a5, { type: 'END_TURN' }).state;
+  const b5 = w.current;
+  w.players[b5].held.push({ deck: 'chance', id: 'x17', kind: 'discount' });
+  w.players[b5].pos = 0;
+  w = act(w, b5, { type: 'ROLL' }, T0, [1, 2]).state; // Dolapdere 3
+  assert.equal(w.phase, 'BUY');
+  assert.equal(w.buy.price, (60 * 50000) / 2);
+  const cw = w.players[b5].cash;
+  w = act(w, b5, { type: 'BUY' }).state;
+  assert.equal(w.players[b5].cash, cw - (60 * 50000) / 2);
+  assert.equal(w.players[b5].held.length, 0);
+});
+
+test('ek kart: kamu fonu servet vergisi, grev, yatirim tesviki, maas zammi', () => {
+  let s = xs(); const a = s.current;
+  s.players[a].cash = 100_000_000; // 2 katina kadar degil: %20 = 20 Mn < 75 Mn
+  s = drawAt(s, a, 17, 'chest', 'y1').state;
+  assert.equal(s.players[a].cash, 80_000_000);
+  let t = xs(); const a2 = t.current;
+  t.players[a2].cash = 1_000_000_000; // %20 = 200 Mn > baslangic parasi 75 Mn
+  t = drawAt(t, a2, 17, 'chest', 'y1').state;
+  assert.equal(t.players[a2].cash, 925_000_000);
+  // grev: kira alinamaz, Baslangic'tan gecince biter
+  let u = xs(); const a3 = u.current, b3 = 1 - a3;
+  u = drawAt(u, a3, 17, 'chest', 'y2').state;
+  assert.equal(u.players[a3].strike, true);
+  give(u, a3, [39]);
+  u = act(u, a3, { type: 'END_TURN' }).state;
+  u.players[b3].pos = 30;
+  const cb = u.players[b3].cash;
+  u = act(u, b3, { type: 'ROLL' }, T0, [4, 5]).state;
+  assert.equal(u.players[b3].cash, cb);
+  // yatirim tesviki
+  let v = xs(); const a4 = v.current;
+  const c4 = v.players[a4].cash;
+  v = drawAt(v, a4, 17, 'chest', 'y3').state;
+  assert.equal(v.players[a4].cash, c4 + 600 * 50000);
+  assert.equal(v.players[a4].noSalary, 2);
+  v.players[a4].pos = 38;
+  v = act(v, a4, { type: 'END_TURN' }).state;
+  // maas zammi
+  let w = xs(); const a5 = w.current;
+  w = drawAt(w, a5, 17, 'chest', 'y12').state;
+  assert.equal(w.players[a5].salaryBoost, true);
+  w = act(w, a5, { type: 'END_TURN' }).state;
+  const b5 = w.current;
+  w.players[b5].salaryBoost = true;
+  w.players[b5].pos = 38;
+  const cb5 = w.players[b5].cash;
+  w = act(w, b5, { type: 'ROLL' }, T0, [1, 1]).state; // 40 -> 0: tam inis 4 maas
+  assert.equal(w.players[b5].cash, cb5 + 4 * 200 * 50000);
+});
+
+test('ek kart: emlak vergisi, dayanisma, mirasyedi, vergi affi, af, sponsorluk, gecekondu, denetim', () => {
+  let s = xs(); const a = s.current;
+  give(s, a, [1, 3, 5]);
+  const c = s.players[a].cash;
+  s = drawAt(s, a, 17, 'chest', 'y4').state;
+  assert.equal(s.players[a].cash, c - 3 * 4 * 50000);
+  let t = xs(); const a2 = t.current, b2 = 1 - a2;
+  t.players[b2].cash = 1_000_000;
+  t = drawAt(t, a2, 17, 'chest', 'y6').state;
+  assert.equal(t.players[b2].cash, 1_000_000 + 60 * 50000);
+  let u = xs(); const a3 = u.current, b3 = 1 - a3;
+  const ca = u.players[a3].cash, cb = u.players[b3].cash;
+  u = drawAt(u, a3, 17, 'chest', 'y9').state;
+  assert.equal(u.players[a3].cash, ca + 40 * 50000);
+  assert.equal(u.players[b3].cash, cb - 40 * 50000);
+  // vergi affi: Gelir Vergisi (4)
+  let v = xs(); const a4 = v.current;
+  v.players[a4].held.push({ deck: 'chest', id: 'y7', kind: 'taxFree' });
+  v.players[a4].pos = 1;
+  const c4 = v.players[a4].cash;
+  v = act(v, a4, { type: 'ROLL' }, T0, [1, 2]).state;
+  assert.equal(v.players[a4].cash, c4);
+  assert.equal(v.players[a4].held.length, 0);
+  // genel af
+  let w = xs(); const a5 = w.current, b5 = 1 - a5;
+  w.players[b5].inJail = true; w.players[b5].pos = 10;
+  w = drawAt(w, a5, 17, 'chest', 'y15').state;
+  assert.equal(w.players[b5].inJail, false);
+  // sponsorluk, gecekondu, denetim
+  let x = xs(); const a6 = x.current;
+  give(x, a6, [1, 5, 12]); x.props[1].houses = 1;
+  const c6 = x.players[a6].cash;
+  x = drawAt(x, a6, 17, 'chest', 'y16').state;
+  assert.equal(x.players[a6].cash, c6 + 2 * 10 * 50000);
+  let y = xs(); const a7 = y.current;
+  give(y, a7, [1, 5, 12]); y.props[1].houses = 1;
+  const c7 = y.players[a7].cash;
+  y = drawAt(y, a7, 17, 'chest', 'y17').state;
+  assert.equal(y.players[a7].cash, c7 + 2 * 6 * 50000);
+  let z = xs(); const a8 = z.current;
+  give(z, a8, [1, 5, 12]); z.props[5].mortgaged = true; z.props[12].mortgaged = true;
+  const c8 = z.players[a8].cash;
+  z = drawAt(z, a8, 17, 'chest', 'y18').state;
+  assert.equal(z.players[a8].cash, c8 - 2 * 10 * 50000);
+});
+
+test('ek kart: piyango ve kart carpani (otel x6)', () => {
+  let s = xs(7, { cardMult: true }); const a = s.current;
+  s.props[3].houses = 5;
+  const c = s.players[a].cash;
+  const r = drawAt(s, a, 17, 'chest', 'y14');
+  const won = r.events.some((e) => e.t === 'gain');
+  assert.equal(r.state.players[a].cash, won ? c + 150 * 50000 * 6 : c);
+  // iflasta saklanan kartlar desteye doner
+  let t = xs(); const a2 = t.current;
+  t.players[a2].held.push({ deck: 'chance', id: 'x1', kind: 'rentFree' });
+  t.players[a2].cash = 0;
+  t.debts.push({ debtor: a2, creditor: 1 - a2, amt: 99_000_000, reason: 'kira', toPool: false });
+  t.phase = 'DEBT'; t.actor = a2;
+  t.decks.chance.order = t.decks.chance.order.filter((x) => x !== 'x1');
+  t = act(t, a2, { type: 'DECLARE_BANKRUPT' }).state;
+  assert.ok(t.decks.chance.order.includes('x1'));
+});
+
+test('ek kart metinlerinde {c} üst sınır yer tutucusu doldurulur', async () => {
+  const { CARD_BY_ID } = await import('../src/index.js');
+  const { createGame } = await import('../src/index.js');
+  for (const id of ['x8', 'x9', 'y1']) assert.ok(CARD_BY_ID[id].text.includes('{c}'), id);
+  const g = createGame({ players: [{ name: 'A' }, { name: 'B' }], settings: { houseRules: { extraCards: true } }, seed: 1 });
+  const { cardText } = await import('../src/engine.js');
+  for (const id of ['x8', 'x9', 'y1']) {
+    const txt = cardText(g, CARD_BY_ID[id], 1);
+    assert.ok(!txt.includes('{'), txt);
+  }
+});
+
+test('ek kart: ucretsiz tapu, kira iadesi ve bagis', () => {
+  // en ucuz sahipsiz mulk (kahverengi 60 baz, 1. kare) bedava
+  let s = xs(); const a = s.current;
+  const r = drawAt(s, a, 7, 'chance', 'x19');
+  assert.equal(r.state.props[1].owner, a);
+  assert.equal(r.state.players[a].cash, s.players[a].cash);
+  // sahipsiz mulk yoksa 10 baz
+  let t = xs(); const a2 = t.current;
+  for (let i = 0; i < 40; i++) if (t.props[i] && t.props[i].owner == null && SQUARES[i].price != null) t.props[i].owner = 1 - a2;
+  const c2 = t.players[a2].cash;
+  t = drawAt(t, a2, 7, 'chance', 'x19').state;
+  assert.equal(t.players[a2].cash, c2 + 10 * 50000);
+  // kira iadesi: odenmemisse 15 baz
+  let u = xs(); const a3 = u.current;
+  const c3 = u.players[a3].cash;
+  u = drawAt(u, a3, 17, 'chest', 'y20').state;
+  assert.equal(u.players[a3].cash, c3 + 15 * 50000);
+  // son kira geri alinir
+  let v = xs(); const a4 = v.current;
+  v.players[a4].lastRent = { owner: 1 - a4, amt: 7_000_000 };
+  const c4 = v.players[a4].cash;
+  v = drawAt(v, a4, 7, 'chance', 'x21').state;
+  assert.equal(v.players[a4].cash, c4 + 7_000_000);
+  assert.equal(v.players[a4].lastRent, null);
+  // bagis: 40 baz bankaya, havuz aciksa havuza
+  let w = xs(); const a5 = w.current;
+  const c5 = w.players[a5].cash;
+  w = drawAt(w, a5, 17, 'chest', 'y19').state;
+  assert.equal(w.players[a5].cash, c5 - 40 * 50000);
+  let x = xs(7, { freeParkingJackpot: true }); const a6 = x.current;
+  x = drawAt(x, a6, 17, 'chest', 'y19').state;
+  assert.equal(x.pool, 40 * 50000);
 });

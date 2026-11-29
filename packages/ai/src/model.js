@@ -136,6 +136,18 @@ function mortgageFee(s, props) {
   return props.reduce((sum, sq) => sum + (s.props[sq].mortgaged ? Math.ceil(SQUARES[sq].price / 2 / 10) * m : 0), 0);
 }
 
+// payer'in, owner'in mulklerinde N tur kira odememesinin yaklasik degeri (tur basina beklenen kira).
+function exemptValue(s, payer, owner, turns, ctx) {
+  if (!turns) return 0;
+  let sum = 0;
+  for (const sq of Object.keys(s.props).map(Number)) {
+    const pr = s.props[sq];
+    if (pr.owner === owner && !pr.mortgaged) sum += rentForSq(s, sq);
+  }
+  void payer; void ctx;
+  return turns * (sum / 40) * 1.1;
+}
+
 // "me" icin takas net degeri. inn: bana gelenler, out: benden gidenler.
 export function evalTrade(s, me, other, inn, out, P, ctx, E) {
   const m = ctx.m;
@@ -152,9 +164,11 @@ export function evalTrade(s, me, other, inn, out, P, ctx, E) {
   const pen = (c) => Math.max(0, R - c) * (0.3 + 0.9 * P.t.cash);
   const liq = pen(mePl.cash) - pen(mePl.cash + cashIn - cashOut);
   const jail = ((inn.jailCards || 0) - (out.jailCards || 0)) * jailCardValue(P, m);
+  // Kira muafiyeti: inn.exempt -> ben rakibin mulklerinde, out.exempt -> rakip benim mulklerimde kira odemez.
+  const exemptVal = exemptValue(s, me, other, inn.exempt || 0, ctx) - exemptValue(s, other, me, out.exempt || 0, ctx);
   const propDelta = after - before;
-  const outTotal = Math.max(0, before - portfolioValue(s, me, ownAfter(s, new Map([...moves].filter(([, o]) => o !== me))), P, ctx)) + cashOut + Math.max(0, -jail);
-  const net = propDelta + cashIn - cashOut + liq + jail;
+  const outTotal = Math.max(0, before - portfolioValue(s, me, ownAfter(s, new Map([...moves].filter(([, o]) => o !== me))), P, ctx)) + cashOut + Math.max(0, -jail) + exemptValue(s, other, me, out.exempt || 0, ctx);
+  const net = propDelta + cashIn - cashOut + liq + jail + exemptVal;
   return { net, outTotal, propDelta };
 }
 

@@ -41,5 +41,48 @@ export const CHEST = [
   { id: 'h16', eff: { k: 'gain', amt: 100 }, text: 'Uzak bir akrabadan miras kaldı. {a} al ve yas tut (ya da tutma).' },
 ];
 
+// ---- Ek kartlar (ev kurali "ek kartlar" aciksa desteye eklenir). Tutarlar baz birimdir; kart carpani varsa carpilir.
+// Yeni efekt turleri: hold(kind: rentFree|rentHalf|taxFree|discount) saklanir, stock (borsa: oyuncu tutar secer),
+// again, metro, fwd(n), pctLose/pctGain(pct, cap), perProp, build/demolish (renk grubu secimi), unmortgage, rentBoost,
+// poorest(amt), wealthTax, strike, invest, propTax, heir, salaryBoost, lottery, amnesty, perRail, perFree, perMortgaged.
+export const CHANCE_EXTRA = [
+  { id: 'x1', eff: { k: 'hold', kind: 'rentFree' }, text: 'Mahalle muhtarı seni tanıyor! Bir rakibin mülküne düşünce kira ödememe hakkı kazandın. Sakla, uygun anda kullan.' },
+  { id: 'x2', eff: { k: 'stock' }, text: 'Borsa tüyosu aldın. İstediğin tutarı yatır, bir zar at: çift gelirse yatırdığının iki katını bankadan al, tek gelirse yatırdığın gider.' },
+  { id: 'x3', eff: { k: 'again' }, text: 'Şanslı günündesin! Bir kez daha zar at.' },
+  { id: 'x4', eff: { k: 'metro' }, text: 'Yeni metro hattı açıldı! En yakın istasyona ilerle. Sahibi yoksa istasyon bedavaya senin; sahibi varsa kirayı öde.' },
+  { id: 'x5', eff: { k: 'fwd', n: 5 }, text: 'Rüzgâr arkana aldı: 5 kare ileri git.' },
+  { id: 'x8', eff: { k: 'pctLose', pct: 0.1, cap: 100 }, text: "Kalabalık vapurda cüzdanın çalındı. Nakdinin %10'unu kaybet (en fazla {c})." },
+  { id: 'x9', eff: { k: 'pctGain', pct: 0.1, cap: 100 }, text: "Mevduat faizi yattı. Nakdinin %10'unu bankadan al (en fazla {c})." },
+  { id: 'x10', eff: { k: 'perProp', amt: 5 }, text: 'Esnaf sponsorluk yağdırdı. Sahip olduğun her mülk için bankadan {a} al.' },
+  { id: 'x11', eff: { k: 'build', amt: 20 }, text: 'Bina ruhsatın onaylandı! Tamamına sahip olduğun bir renk grubunu seç: her arsasına bedava birer ev (ya da otel) dikilir. Setin yoksa bankadan {a} al.' },
+  { id: 'x12', eff: { k: 'demolish', amt: 20 }, text: 'Kaçak kat ihbarı! Tamamına sahip olduğun bir renk grubunu seç: her arsasından birer bina yıkılır. Binan yoksa {a} öde.' },
+  { id: 'x14', eff: { k: 'unmortgage' }, text: 'Banka faiz affı çıkardı. İpotekli en değerli mülkünün ipoteği ücretsiz kalkar.' },
+  { id: 'x15', eff: { k: 'rentBoost' }, text: 'Enflasyon farkı! Önümüzdeki 3 turunda aldığın kiralar %50 fazla.' },
+  { id: 'x16', eff: { k: 'poorest', amt: 30 }, text: 'Hayırseverlik gecesi! Bankada en az nakdi olan oyuncuya {a} ver. (En az parası olan sensen ödeme yok.)' },
+  { id: 'x17', eff: { k: 'hold', kind: 'discount' }, text: "Kapalıçarşı'da pazarlık ustasısın. Bir sonraki mülk satın alımında %50 indirim. Sakla." },
+  { id: 'x19', eff: { k: 'freeProp', amt: 10 }, text: 'Belediye tapu dağıtıyor! Sahibi olmayan en ucuz mülk bedavaya senin. Sahipsiz mülk kalmadıysa {a} al.' },
+  { id: 'x21', eff: { k: 'rentBack', amt: 15 }, text: 'Kira iadesi! En son ödediğin kira bankadan sana geri ödenir. Hiç kira ödemediysen {a} al.' },
+];
+
+export const CHEST_EXTRA = [
+  { id: 'y1', eff: { k: 'wealthTax', pct: 0.2 }, text: "Servet vergisi! Nakdinin ve tüm mülklerinin %20'sini öde; ama en fazla {c} (başlangıç paran)." },
+  { id: 'y2', eff: { k: 'strike' }, text: "Kira grevi! Başlangıç'tan geçene kadar kimseden kira alamazsın." },
+  { id: 'y3', eff: { k: 'invest', amt: 600 }, text: "Yatırım teşviki! Bankadan {a} kredi al; ama sonraki 2 Başlangıç geçişinde maaş yok." },
+  { id: 'y4', eff: { k: 'propTax', amt: 4 }, text: 'Emlak vergisi dönemi. Sahip olduğun her mülk için {a} öde.' },
+  { id: 'y6', eff: { k: 'poorestAll', amt: 60 }, text: 'Dayanışma fonu: bankada en az nakdi olan oyuncu (sen dahil) {a} alır.' },
+  { id: 'y7', eff: { k: 'hold', kind: 'taxFree' }, text: 'Mali müşavirin harika çıktı! Bir sonraki vergi karesinde ödeme yapma. Sakla.' },
+  { id: 'y8', eff: { k: 'hold', kind: 'rentHalf' }, text: 'Ev sahibi iyi niyetli çıktı. Bir sonraki kira ödemeni yarı fiyata öde. Sakla.' },
+  { id: 'y9', eff: { k: 'heir', amt: 40 }, text: 'Zengin bir amcan seni hatırladı. Nakdi en çok olan rakipten {a} al.' },
+  { id: 'y12', eff: { k: 'salaryBoost' }, text: "Maaşına zam geldi! Başlangıç'tan geçince 2 maaş; tam üstüne inersen 4 maaş al." },
+  { id: 'y14', eff: { k: 'lottery', amt: 150 }, text: 'Piyango bileti aldın. Bir zar at: 6 gelirse bankadan {a} kazan.' },
+  { id: 'y15', eff: { k: 'amnesty' }, text: 'Genel af ilan edildi! Kodes\'teki herkes serbest.' },
+  { id: 'y16', eff: { k: 'perRail', amt: 10 }, text: 'Spor kulübüne sponsor oldun. Sahip olduğun her istasyon ve kamu hizmeti için {a} al.' },
+  { id: 'y17', eff: { k: 'perFree', amt: 6 }, text: 'Gecekondu affı! Üzerinde bina olmayan her mülkün için {a} al.' },
+  { id: 'y18', eff: { k: 'perMortgaged', amt: 10 }, text: 'Bina denetimi! İpotekli her mülkün için {a} öde.' },
+  { id: 'y19', eff: { k: 'donate', amt: 40 }, text: 'Bağış kampanyası! {a} öde (Ücretsiz Otopark havuzu açıksa havuza, değilse bankaya).' },
+  { id: 'y20', eff: { k: 'rentBack', amt: 15 }, text: 'Kira iadesi! En son ödediğin kira bankadan sana geri ödenir. Hiç kira ödemediysen {a} al.' },
+];
+
 export const DECKS = { chance: CHANCE, chest: CHEST };
-export const CARD_BY_ID = Object.fromEntries([...CHANCE, ...CHEST].map((c) => [c.id, c]));
+export const EXTRA_DECKS = { chance: CHANCE_EXTRA, chest: CHEST_EXTRA };
+export const CARD_BY_ID = Object.fromEntries([...CHANCE, ...CHEST, ...CHANCE_EXTRA, ...CHEST_EXTRA].map((c) => [c.id, c]));

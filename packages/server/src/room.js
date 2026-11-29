@@ -3,7 +3,7 @@ const PIECE_IDS = PIECES.map((p) => p.id);
 // Oda: lobi, koltuklar, oyun, zamanlayicilar, bot suruculeri.
 import {
   createGame, applyAction, autoAction, legalActions, viewFor, finishByTime,
-  normalizeSettings, defaultSettings, timeLimitOptions, START_CASH_OPTIONS, PIECES,
+  normalizeSettings, defaultSettings, timeLimitOptions, START_CASH_OPTIONS, PIECES, BASE,
 } from '../../engine/src/index.js';
 import { decide, generateBot, botSummary, thinkDelayMs, pickNames, ARCHETYPES, ARCHETYPE_BY_NAME } from '../../ai/src/index.js';
 
@@ -22,7 +22,7 @@ export class Room {
     this.opts = { graceMs: 30000, cleanupMs: 300000, botDelayScale: 1, onEmpty: () => {}, ...opts };
     this.playerCount = 4;
     const d = defaultSettings();
-    this.settings = { mult: d.mult, startCash: d.startCash, timeLimitMinutes: null, houseRules: { ...d.houseRules } };
+    this.settings = { mult: d.mult, startCash: d.startCash, houses: d.houses, hotels: d.hotels, timeLimitMinutes: null, houseRules: { ...d.houseRules } };
     this.seats = []; // {kind:'human'|'bot'|'open', name, piece, token, conn, bot, memo, connected, botControl, reclaim, graceTimer}
     for (let i = 0; i < 6; i++) this.seats.push({ kind: 'open' });
     this.host = null; // koltuk numarasi
@@ -173,8 +173,10 @@ export class Room {
     if (st.mult != null) this.settings.mult = clampInt(st.mult, 1, 10_000_000, this.settings.mult);
     if (st.startCash != null && START_CASH_OPTIONS.includes(Number(st.startCash))) this.settings.startCash = Number(st.startCash);
     if ('timeLimitMinutes' in st) this.settings.timeLimitMinutes = st.timeLimitMinutes == null ? null : clampInt(st.timeLimitMinutes, 1, 1000, null);
+    if (st.houses != null) this.settings.houses = clampInt(st.houses, BASE.houses, Math.round(BASE.houses * 1.5), this.settings.houses);
+    if (st.hotels != null) this.settings.hotels = clampInt(st.hotels, BASE.hotels, Math.round(BASE.hotels * 1.5), this.settings.hotels);
     if (st.houseRules && typeof st.houseRules === 'object') {
-      for (const k of ['freeParkingJackpot', 'rentInJail', 'doubleGoLanding', 'evenBuild', 'noBuyFirstLap', 'auction', 'tradeLock']) {
+      for (const k of ['freeParkingJackpot', 'rentInJail', 'doubleGoLanding', 'evenBuild', 'noBuyFirstLap', 'auction', 'tradeLock', 'buildOnLand', 'cardMult', 'rentExempt', 'extraCards']) {
         if (k in st.houseRules) this.settings.houseRules[k] = !!st.houseRules[k];
       }
     }

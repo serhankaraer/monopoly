@@ -13,6 +13,10 @@ const RULE_LABELS = {
   doubleGoLanding: 'Başlangıç\'a tam inene çifte maaş',
   noBuyFirstLap: 'İlk turda mülk satın alınamaz',
   tradeLock: 'Mülklerin %70\'i satın alınana (ya da bir renk seti tamamlanana) kadar takas kapalı',
+  buildOnLand: 'Yalnızca ayak bastığın renk grubuna bina yapılır, her arsaya tur başına en fazla bir ev/otel',
+  cardMult: 'Şans/Kamu Fonu kart tutarları, tahtadaki en yüksek bina seviyesiyle çarpılır (ev yok ×1 … otel ×6)',
+  rentExempt: 'Takasa kira muafiyeti (en fazla 5 tur) eklenebilir',
+  extraCards: 'Ek Şans ve Kamu Fonu kartları (her desteye 16 ek kart; kira kartı, borsa, bina ruhsatı, servet vergisi…)',
 };
 const BANDS = [
   { label: 'Çok zayıf – Orta', min: 1, max: 3 },
@@ -140,6 +144,12 @@ export function lobbyView() {
           L.cashOptions.map((c) => h('option', { value: c, selected: c === s.startCash }, `${c.toLocaleString('tr')} → ${fmt(c * s.mult)}`)))),
         h('label', {}, 'Para çarpanı', multIn, h('span', { class: 'small' }, `Orijinal tutarlar × ${s.mult.toLocaleString('tr')} (Başlangıç maaşı ${fmt(200 * s.mult)})`)),
         h('label', {}, 'Oyun süresi', timeSel)),
+      h('h3', {}, 'Bina stoku'),
+      h('div', { class: 'form' },
+        h('label', {}, 'Ev sayısı (standart 32)', h('input', { type: 'number', class: 'num', min: 32, max: 48, step: 1, value: s.houses, disabled: !host,
+          onchange: (e) => { const n = Math.min(48, Math.max(32, Math.round(Number(e.target.value) || 32))); e.target.value = n; set({ settings: { houses: n } }); } }), h('span', { class: 'small' }, '32 – 48')),
+        h('label', {}, 'Otel sayısı (standart 12)', h('input', { type: 'number', class: 'num', min: 12, max: 18, step: 1, value: s.hotels, disabled: !host,
+          onchange: (e) => { const n = Math.min(18, Math.max(12, Math.round(Number(e.target.value) || 12))); e.target.value = n; set({ settings: { hotels: n } }); } }), h('span', { class: 'small' }, '12 – 18'))),
       h('h3', {}, 'Ev kuralları'),
       h('div', { class: 'rules' }, Object.entries(RULE_LABELS).map(([k, label]) =>
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.houseRules[k], disabled: !host, onchange: (e) => set({ settings: { houseRules: { [k]: e.target.checked } } }) }), label))),

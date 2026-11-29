@@ -87,12 +87,28 @@ export class View2D {
       ctx.translate(cx, cy + (rolling ? -Math.abs(Math.sin((performance.now() - this.rollT) / 90)) * 22 : 0));
       ctx.rotate(rolling ? (performance.now() - this.rollT) / 220 + i : i ? 0.12 : -0.1);
       ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.roundRect(-s / 2 + 5, -s / 2 + 7, s, s, 12); ctx.fill();
-      ctx.fillStyle = '#f7f4ea'; ctx.strokeStyle = '#161616'; ctx.lineWidth = 2.5;
+      ctx.fillStyle = '#dccda5'; ctx.strokeStyle = '#3a2f1c'; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.roundRect(-s / 2, -s / 2, s, s, 12); ctx.fill(); ctx.stroke();
       ctx.fillStyle = val === 1 ? '#c2362e' : '#161616';
       for (const [px, py] of PIPS[val]) { ctx.beginPath(); ctx.arc(px * 21, py * 21, val === 1 ? 11 : 7.5, 0, 7); ctx.fill(); }
       ctx.restore();
     }
+  }
+  highlight(pid, ms = 2800) { this.hl = pid == null ? null : { pid, until: performance.now() + ms }; }
+  // Piyonun ustunde oyuncu etiketi
+  tag(ctx, p, col, active) {
+    const name = p.name.length > 12 ? `${p.name.slice(0, 11)}…` : p.name;
+    ctx.font = `800 ${active ? 21 : 18}px Jost, sans-serif`;
+    const tw = ctx.measureText((active ? '▶ ' : '') + name).width;
+    const w = tw + 36, h = active ? 30 : 26, y = -46 - (active ? 4 + 3 * Math.sin(performance.now() / 180) : 0);
+    ctx.fillStyle = active ? 'rgba(48,36,6,.94)' : 'rgba(14,32,24,.9)'; ctx.strokeStyle = active ? '#ffe08a' : col; ctx.lineWidth = active ? 3.5 : 2.5;
+    ctx.beginPath(); ctx.roundRect(-w / 2, y - h, w, h, h / 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(-w / 2 + 16, y - h / 2, 7, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    ctx.fillText((active ? '▶ ' : '') + name, -w / 2 + 28, y - h / 2 + 1);
+    ctx.fillStyle = active ? '#ffe08a' : col;
+    ctx.beginPath(); ctx.moveTo(-6, y); ctx.lineTo(6, y); ctx.lineTo(0, y + 9); ctx.closePath(); ctx.fill();
   }
   slot(sq, k, inJail) {
     let slots = SLOTS;
@@ -126,6 +142,11 @@ export class View2D {
           const h = 36, w = (im.naturalWidth / im.naturalHeight) * h;
           ctx.drawImage(im, -w / 2, 11 - h + 4, w, h);
         }
+        if (this.hl && this.hl.pid === p.id && performance.now() < this.hl.until) {
+          ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.globalAlpha = 0.5 + 0.4 * Math.sin(performance.now() / 110);
+          ctx.beginPath(); ctx.arc(0, -6, 34 + 4 * Math.sin(performance.now() / 160), 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
+        }
+        this.tag(ctx, p, col, cur);
         ctx.restore();
         void key;
       });

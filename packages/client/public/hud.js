@@ -6,12 +6,16 @@ import { A, send, act, toast, store, money, mult, now } from './state.js';
 import { Scene3D } from './scene3d.js';
 import { View2D } from './view2d.js';
 import { PRESETS } from './camera3d.js';
-import { showDeed, closeModal, syncTradeModals, propChip, tradeSide } from './modals.js';
+import { showDeed, closeModal, syncTradeModals, propChip, tradeSide, parseCash } from './modals.js';
 import { leaveRoom } from './app.js';
 import { pieceSrc } from './lobby.js';
 
 const RULE_BADGE = { freeParkingJackpot: 'Havuz' };
 const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } };
+
+const lapsOf = (v) => Math.max(0, ...v.players.filter((p) => !p.bankrupt).map((p) => p.laps || 0));
+const HELD_NAMES = { rentFree: 'Kira dokunulmazlığı', rentHalf: 'Kira yardımı (yarı kira)', taxFree: 'Vergi affı', discount: 'Kapalıçarşı indirimi (%50)' };
+const GROUP_LABELS = { brown: 'Kahverengi', lightblue: 'Açık mavi', pink: 'Pembe', orange: 'Turuncu', red: 'Kırmızı', yellow: 'Sarı', green: 'Yeşil', darkblue: 'Lacivert' };
 
 export class Game {
   constructor(root, art) {
@@ -168,22 +172,39 @@ export class Game {
     const v = A.st.view;
     const cur = v.players[v.current];
     const jackpot = v.settings.houseRules.freeParkingJackpot;
+    const stock = (left, total) => h('b', { class: left <= Math.ceil(total * 0.15) ? 'low' : '' }, `${left}/${total}`);
     const chips = [
-      ['Oda', A.room], ['Tur', v.turnNo], ['Sıra', cur?.name ?? '-'],
-      ['Çarpan', `×${v.settings.mult.toLocaleString('tr')}`],
+      h('div', { class: 'ichip', 'data-elapsed': '1', title: 'Tur sayısı (en öndeki oyuncunun Başlangıç\'tan geçiş sayısı) · geçen oyun süresi' }, h('small', {}, 'Tur · Süre'), h('b', {}, `${lapsOf(v)} · 0:00`)),
+      h('div', { class: 'ichip stock', title: 'Bankada kalan ev ve otel' }, h('small', {}, 'Bankada'),
+        h('span', { class: 'stk' }, h('em', {}, '🏠'), stock(v.housesLeft, v.settings.houses), h('em', {}, '🏨'), stock(v.hotelsLeft, v.settings.hotels))),
+      h('div', { class: 'ichip' }, h('small', {}, 'Sıra'), h('b', {}, cur?.name ?? '-')),
+      h('div', { class: 'ichip' }, h('small', {}, 'Çarpan'), h('b', {}, `×${v.settings.mult.toLocaleString('tr')}`)),
+      h('div', { class: 'ichip' }, h('small', {}, 'Oda'), h('b', {}, A.room)),
     ];
-    if (jackpot) chips.push(['Havuz', fmt(v.pool || 0)]);
-    if (v.settings.timeLimitMinutes) chips.push(['Süre', `${v.settings.timeLimitMinutes} dk`]);
-    this.E.info.replaceChildren(...chips.map(([k, val]) => h('div', { class: 'ichip' }, h('small', {}, k), h('b', {}, val))));
+    if (jackpot) chips.push(h('div', { class: 'ichip' }, h('small', {}, 'Havuz'), h('b', {}, fmt(v.pool || 0))));
+    if (v.settings.timeLimitMinutes) chips.push(h('div', { class: 'ichip' }, h('small', {}, 'Süre sınırı'), h('b', {}, `${v.settings.timeLimitMinutes} dk`)));
+    this.E.info.replaceChildren(...chips);
+    this.tickElapsed();
+  }
+
+  tickElapsed() {
+    const m = A.st; if (!m) return;
+    const el = this.E.info.querySelector('[data-elapsed] b');
+    if (!el) return;
+    const s = Math.max(0, Math.floor((now() - m.view.startedAt) / 1000));
+    const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+    const clock = hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+    el.textContent = `${lapsOf(m.view)} · ${clock}`;
   }
 
   tick() {
     const m = A.st; if (!m) return;
+    this.tickElapsed();
     const box = this.E.timer, v = m.view;
     if (v.phase === 'GAME_OVER' || m.seats?.[m.actor]?.bot) { box.replaceChildren(); return; } // botlar icin sure gosterilmez
     const left = Math.max(0, (m.deadline - now()) / 1000);
     const actor = v.players[m.actor];
-    const phaseLabel = { COMPOSE: 'Teklif hazırlanıyor', TRADE: 'Teklif değerlendiriliyor', ROLL: '', POST: '', BUY: '', AUCTION: 'Müzayede', DEBT: 'Borç' }[v.phase] || '';
+    const phaseLabel = { COMPOSE: 'Teklif hazırlanıyor', TRADE: 'Teklif değerlendiriliyor', ROLL: '', POST: '', BUY: '', AUCTION: 'Müzayede', DEBT: 'Borç', RENT: 'Kira', STAKE: 'Borsa', PICK: 'Seçim' }[v.phase] || '';
     let bar = box.querySelector('.bar > i');
     if (!bar) { box.replaceChildren(h('div', { class: 'tline' }, h('span', { class: 'who' }), h('span', { class: 'secs' })), h('div', { class: 'bar' }, h('i')), h('div', { class: 'tnote' })); bar = box.querySelector('.bar > i'); }
     box.querySelector('.who').textContent = m.actor === m.you ? 'Senin kararın' : `${actor?.name ?? ''} düşünüyor`;
@@ -208,9 +229,13 @@ export class Game {
       else if (st.bot && !st.human) badges.push(h('span', { class: 'badge bot' }, 'BOT'));
       if (p.inJail) badges.push(h('span', { class: 'badge jail' }, 'Kodes'));
       if (p.cards.length) badges.push(h('span', { class: 'badge card' }, `🎟️×${p.cards.length}`));
+      if (p.held?.length) badges.push(h('span', { class: 'badge card', title: p.held.map((c) => HELD_NAMES[c.kind]).join(', ') }, `🛡️×${p.held.length}`));
+      if (p.strike) badges.push(h('span', { class: 'badge off', title: 'Kira grevinde: Başlangıç\'tan geçene dek kira alamaz' }, 'grev'));
+      if (p.rentBoost > 0) badges.push(h('span', { class: 'badge card', title: `Kira zammı: ${p.rentBoost} tur kaldı` }, `kira ×1,5`));
       if (p.bankrupt) badges.push(h('span', { class: 'badge off' }, 'iflas'));
-      return h('div', { class: `pcard${p.id === v.current && v.phase !== 'GAME_OVER' ? ' cur' : ''}${p.bankrupt ? ' dead' : ''}`, style: { '--pc': PLAYER_COLORS[p.id % PLAYER_COLORS.length] } },
-        p.piece ? h('img', { class: 'pimg', src: pieceSrc(p.piece), alt: '' }) : h('span', { class: 'dot' }),
+      const find = (on) => this.scene?.highlight?.(on ? p.id : null, on ? 3200 : 0);
+      return h('div', { class: `pcard${p.id === v.current && v.phase !== 'GAME_OVER' ? ' cur' : ''}${p.bankrupt ? ' dead' : ''}`, style: { '--pc': PLAYER_COLORS[p.id % PLAYER_COLORS.length] }, title: 'Piyonunu göster', onmouseenter: () => find(true), onmouseleave: () => find(false), onclick: () => find(true) },
+        p.piece ? h('span', { class: 'pring' }, h('img', { class: 'pimg', src: pieceSrc(p.piece), alt: '' })) : h('span', { class: 'dot' }),
         h('div', { class: 'pmid' }, h('div', { class: 'pname' }, p.name), h('div', { class: 'pbad' }, badges)),
         h('div', { class: 'pright' }, h('b', { class: 'pcash' }, fmt(p.cash)), h('small', {}, `🏠 ${owned}`)));
     }));
@@ -269,6 +294,7 @@ export class Game {
       const sq = v.buy.sq;
       if (m.actor !== me) return note(`${name(m.actor)}, ${SQUARES[sq].name} mülkünü alıp almayacağına karar veriyor.`);
       box.append(h('h4', {}, 'Boş mülke geldin'), propChip(sq),
+        v.buy.discount ? h('p', { class: 'small tgood' }, '🛍️ Kapalıçarşı pazarlığı: %50 indirim uygulandı.') : null,
         h('p', { class: 'small' }, v.settings.houseRules.auction ? 'Vazgeçersen mülk herkese müzayedeyle açılır.' : 'Vazgeçersen mülk sahipsiz kalır.'),
         h('div', { class: 'btns' }, hasL('BUY') ? btn(`Satın Al (${fmt(v.buy.price)})`, { type: 'BUY' }) : h('span', { class: 'note' }, 'Nakdin yetmiyor.'), btn('Vazgeç', { type: 'DECLINE_BUY' }, '')));
     } else if (v.phase === 'AUCTION') {
@@ -293,6 +319,35 @@ export class Game {
           h('div', { class: 'btns' }, btn(`+${fmt(inc)}`, () => bump(inc), ''), btn(`+${fmt(inc * 5)}`, () => bump(inc * 5), ''), btn(`+${fmt(inc * 20)}`, () => bump(inc * 20), ''), btn('Çekil', { type: 'PASS_BID' }, 'danger')));
       } else if (m.actor === me) box.append(h('div', { class: 'btns' }, btn('Çekil', { type: 'PASS_BID' }, 'danger')));
       else note(`Sıra ${name(m.actor)} oyuncusunda.`);
+    } else if (v.phase === 'RENT') {
+      const pd = v.pending;
+      if (m.actor !== me) return note(`${name(m.actor)}, ${name(pd.owner)} oyuncusuna ödeyeceği kirayı kartıyla azaltıp azaltmayacağına karar veriyor.`);
+      const KN = { rentFree: 'Kira Dokunulmazlığı: kirayı hiç ödeme', rentHalf: 'Kira Yardımı: kirayı yarı fiyata öde' };
+      box.append(h('h4', {}, 'Kira ödemesi'), propChip(pd.sq), h('p', { class: 'hi' }, `${name(pd.owner)} oyuncusuna ${fmt(pd.amt)} kira ödemen gerekiyor.`),
+        h('div', { class: 'btns col' }, L.filter((x) => x.type === 'RENT_CARD').map((x) => btn(`🛡️ ${KN[meP.held.find((c) => c.id === x.id)?.kind] || 'Kartı kullan'}`, { type: 'RENT_CARD', id: x.id })), btn(`Öde (${fmt(pd.amt)})`, { type: 'RENT_PAY' }, '')));
+    } else if (v.phase === 'STAKE') {
+      if (m.actor !== me) return note(`${name(m.actor)} borsaya ne kadar yatıracağına karar veriyor.`);
+      const bet = hasL('STOCK_BET');
+      if (this.stake == null) this.stake = '';
+      const inp = h('input', { id: 'stakein', class: 'num', placeholder: 'ör. 5 (Mn)', value: this.stake, inputmode: 'decimal', oninput: (e) => { this.stake = e.target.value; } });
+      const submit = (amount) => {
+        const n = amount ?? parseCash(this.stake);
+        if (Number.isNaN(n) || n < 0) return toast('Tutar anlaşılamadı. Örnek: 5 Mn', 'err');
+        if (n > bet.max) return toast('Nakdinden fazlasını yatıramazsın.', 'err');
+        this.stake = '';
+        act({ type: 'STOCK_BET', amount: Math.round(n) });
+      };
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+      box.append(h('h4', {}, '📈 Borsa spekülasyonu'), h('p', { class: 'small' }, 'Yatıracağın tutarı seç, bir zar atılır: çift gelirse yatırdığının 2 katını bankadan alırsın, tek gelirse yatırdığın gider.'),
+        h('div', { class: 'bidrow' }, inp, btn('Yatır', () => submit())),
+        h('div', { class: 'btns' }, [0.1, 0.25, 0.5].map((f) => btn(`Nakdin %${f * 100}`, () => submit(Math.floor((bet.max * f) / (mult() * 10)) * (mult() * 10)), '')), btn('Yatırma', () => submit(0), 'danger')));
+    } else if (v.phase === 'PICK') {
+      const pd = v.pending;
+      const build = pd.kind === 'build';
+      if (m.actor !== me) return note(`${name(m.actor)} bir renk grubu seçiyor.`);
+      const GL = { brown: 'Kahverengi', lightblue: 'Açık mavi', pink: 'Pembe', orange: 'Turuncu', red: 'Kırmızı', yellow: 'Sarı', green: 'Yeşil', darkblue: 'Lacivert' };
+      box.append(h('h4', {}, build ? '🏗️ Bina ruhsatı: renk grubunu seç' : '🏚️ Kaçak kat: renk grubunu seç'), h('p', { class: 'small' }, build ? 'Seçtiğin gruptaki her arsaya bedava birer ev/otel dikilir.' : 'Seçtiğin gruptaki her arsadan birer bina yıkılır.'),
+        h('div', { class: 'btns col' }, L.filter((x) => x.type === 'PICK_GROUP').map((x) => h('button', { class: 'btn', style: { borderLeft: `8px solid ${GROUP_COLORS[x.group]}` }, onclick: () => act({ type: 'PICK_GROUP', group: x.group }) }, GL[x.group]))));
     } else if (v.phase === 'DEBT') {
       const d = v.debts[0];
       box.append(h('h4', {}, 'Borç'), h('p', { class: 'hi' }, `${name(d.debtor)} → ${d.creditor == null ? 'Banka' : name(d.creditor)}: ${fmt(d.amt)}`, h('small', {}, `  ${d.reason || ''}`)));
@@ -340,12 +395,13 @@ export class Game {
     for (const sq of free) {
       const q = SQUARES[sq];
       const key = q.type === 'street' ? `g${q.group}` : q.type;
-      if (!groups.has(key)) groups.set(key, { color: q.type === 'street' ? GROUP_COLORS[q.group] : q.type === 'station' ? '#3a3f45' : '#8a8f96', items: [] });
+      if (!groups.has(key)) groups.set(key, { color: q.type === 'street' ? GROUP_COLORS[q.group] : q.type === 'station' ? '#3a3f45' : '#8a8f96', label: q.type === 'street' ? GROUP_LABELS[q.group] : q.type === 'station' ? 'İstasyon' : 'Kamu hizmeti', items: [] });
       groups.get(key).items.push(sq);
     }
     box.replaceChildren(head, h('div', { class: 'freelist' }, [...groups.values()].map((g) =>
-      h('div', { class: 'fgrp', style: { '--gc': g.color } }, g.items.map((sq) =>
-        h('button', { class: 'frow', title: 'Tapuyu göster', onclick: () => showDeed(sq) }, h('span', { class: 'fn' }, SQUARES[sq].name), h('span', { class: 'fp' }, money(SQUARES[sq].price))))))));
+      h('div', { class: 'fgrp', style: { '--gc': g.color } },
+        g.items.map((sq) =>
+          h('button', { class: 'frow', title: `${g.label} · tapuyu göster`, onclick: () => showDeed(sq) }, h('i', { class: 'fsw' }), h('span', { class: 'fn' }, SQUARES[sq].name), h('span', { class: 'fp' }, money(SQUARES[sq].price))))))));
   }
 
   // ------------------------------------------------------------ mulkler paneli

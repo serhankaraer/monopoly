@@ -43,9 +43,9 @@ export function classOf(avg) {
 }
 export const average = (traits) => TRAIT_KEYS.reduce((s, k) => s + traits[k], 0) / TRAIT_KEYS.length;
 
-// Dusunme gecikmesi 5-8 sn: botun gizli mikro parametresi (think) taban sureyi belirler,
+// Dusunme gecikmesi 2-5 sn: botun gizli mikro parametresi (think) taban sureyi belirler,
 // her hamlede kucuk bir sapma eklenir (rand verilirse). Arayuzde gosterilmez.
-export const THINK_MIN_MS = 5000, THINK_MAX_MS = 8000;
+export const THINK_MIN_MS = 2000, THINK_MAX_MS = 5000;
 export function thinkDelayMs(bot, rand) {
   const th = Math.min(1, Math.max(0, bot?.micro?.think ?? 0.5));
   const base = THINK_MIN_MS + th * (THINK_MAX_MS - THINK_MIN_MS);

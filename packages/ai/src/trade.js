@@ -4,7 +4,7 @@ import { SQUARES, GROUPS, STATIONS, UTILITIES, MAX_COUNTERS, validate, netWorth 
 import { NEUTRAL, norm, context, evalTrade, reserveOf, jit, blunder, alive, groupList } from './model.js';
 
 const NP = norm(NEUTRAL);
-const items = (x) => ({ cash: x?.cash || 0, props: [...(x?.props || [])], jailCards: x?.jailCards || 0 });
+const items = (x) => ({ cash: x?.cash || 0, props: [...(x?.props || [])], jailCards: x?.jailCards || 0, exempt: x?.exempt || 0 });
 const LISTS = [...Object.values(GROUPS), STATIONS, UTILITIES];
 
 // Karsi tarafin (ortalama bir oyuncu gibi) bu takasi nasil gorecegi.

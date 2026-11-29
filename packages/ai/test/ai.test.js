@@ -53,14 +53,14 @@ test('sinif ve kademe sinirlari', () => {
   }
 });
 
-test('dusunme gecikmesi 5000-8000 ms', () => {
-  assert.equal(thinkDelayMs({ micro: { think: 0 } }), 5000);
-  assert.equal(thinkDelayMs({ micro: { think: 1 } }), 8000);
-  assert.equal(thinkDelayMs({ micro: { think: 0.5 } }), 6500);
+test('dusunme gecikmesi 2000-5000 ms', () => {
+  assert.equal(thinkDelayMs({ micro: { think: 0 } }), 2000);
+  assert.equal(thinkDelayMs({ micro: { think: 1 } }), 5000);
+  assert.equal(thinkDelayMs({ micro: { think: 0.5 } }), 3500);
   const r = lcg(3);
   for (let i = 0; i < 500; i++) {
     const d = thinkDelayMs({ micro: { think: r() } }, r);
-    assert.ok(d >= 5000 && d <= 8000, String(d));
+    assert.ok(d >= 2000 && d <= 5000, String(d));
   }
 });
 

@@ -18,14 +18,37 @@ const VISIT_SLOTS = [[22, 128], [50, 128], [78, 128], [105, 128], [130, 128], [1
 function pipTexture(n) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const x = c.getContext('2d');
-  x.fillStyle = '#f7f4ea'; x.fillRect(0, 0, 128, 128);
-  x.strokeStyle = '#d5d0c0'; x.lineWidth = 6; x.strokeRect(3, 3, 122, 122);
+  x.fillStyle = '#d9c9a0'; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = '#bba97e'; x.lineWidth = 6; x.strokeRect(3, 3, 122, 122);
   const P = { l: 32, m: 64, r: 96 };
   const layouts = { 1: [[m(), m()]], 2: [[P.l, P.l], [P.r, P.r]], 3: [[P.l, P.l], [P.m, P.m], [P.r, P.r]], 4: [[P.l, P.l], [P.r, P.l], [P.l, P.r], [P.r, P.r]], 5: [[P.l, P.l], [P.r, P.l], [P.m, P.m], [P.l, P.r], [P.r, P.r]], 6: [[P.l, P.l], [P.r, P.l], [P.l, P.m], [P.r, P.m], [P.l, P.r], [P.r, P.r]] };
   function m() { return 64; }
   x.fillStyle = n === 1 ? '#c2362e' : '#161616';
   for (const [px, py] of layouts[n]) { x.beginPath(); x.arc(px, py, n === 1 ? 17 : 11, 0, Math.PI * 2); x.fill(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+// Piyonun ustunde duran oyuncu etiketi (oyuncu rengi + ad). active: sirasi gelen oyuncu.
+function tagTexture(name, color, active) {
+  const W = 360, H = 84;
+  const c = document.createElement('canvas'); c.width = W; c.height = H + 22;
+  const x = c.getContext('2d');
+  const label = (active ? '▶ ' : '') + (name.length > 12 ? name.slice(0, 11) + '…' : name);
+  x.font = `800 ${active ? 38 : 34}px Jost, Poppins, sans-serif`;
+  const tw = Math.min(W - 70, x.measureText(label).width);
+  const w = tw + 74, left = (W - w) / 2;
+  x.fillStyle = active ? 'rgba(48,36,6,.94)' : 'rgba(14,32,24,.9)';
+  x.strokeStyle = active ? '#ffe08a' : color; x.lineWidth = active ? 7 : 5;
+  x.beginPath(); x.roundRect(left, 4, w, H - 8, (H - 8) / 2); x.fill(); x.stroke();
+  x.fillStyle = color; x.strokeStyle = '#fff'; x.lineWidth = 3;
+  x.beginPath(); x.arc(left + 34, H / 2, 17, 0, Math.PI * 2); x.fill(); x.stroke();
+  x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.textAlign = 'left';
+  x.fillText(label, left + 62, H / 2 + 2, tw);
+  // asagi bakan ok: etiketin hangi piyona ait oldugunu gosterir
+  x.fillStyle = active ? '#ffe08a' : color;
+  x.beginPath(); x.moveTo(W / 2 - 14, H - 6); x.lineTo(W / 2 + 14, H - 6); x.lineTo(W / 2, H + 16); x.closePath(); x.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  t.userData = { aspect: W / (H + 22) };
   return t;
 }
 function billTexture(color) {
@@ -190,6 +213,7 @@ export class Scene3D {
     anim = this.updateTokens(dt) || anim;
     anim = this.updateDice(dt) || anim;
     this.pulse += dt;
+    this.updateTags();
     // simdiki oyuncu halkasi canli kalsin
     if (this.curRing) { this.curRing.material.opacity = 0.55 + 0.35 * Math.sin(this.pulse * 4); anim = true; }
     this.renderer.render(this.scene, this.camera);
@@ -295,7 +319,7 @@ export class Scene3D {
     for (const p of view.players) {
       if (p.bankrupt) continue;
       let tk = this.tokens.get(p.id);
-      if (!tk || tk.piece !== p.piece) {
+      if (!tk || tk.piece !== p.piece || tk.name !== p.name) {
         if (tk) this.tokenRoot.remove(tk.group);
         tk = this.makeToken(p);
         this.tokens.set(p.id, tk);
@@ -338,12 +362,48 @@ export class Scene3D {
     base.position.y = 0.013; base.castShadow = true; base.receiveShadow = true;
     model.position.y = 0.026;
     group.add(base, model);
+    const hex = PLAYER_COLORS[p.id % PLAYER_COLORS.length];
+    const tags = { n: tagTexture(p.name, hex, false), a: tagTexture(p.name, hex, true) };
+    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tags.n, transparent: true, depthTest: false, depthWrite: false }));
+    tag.center.set(0.5, 0); tag.renderOrder = 30; tag.position.y = 0.5;
+    group.add(tag);
     this.tokenRoot.add(group);
-    return { id: p.id, piece: p.piece, group, model, color: base, target: null, from: null, t: 1, dur: 0.2, hop: 0.2, sq: -1, k: 0 };
+    return { id: p.id, piece: p.piece, name: p.name, group, model, color: base, tag, tags, active: false, target: null, from: null, t: 1, dur: 0.2, hop: 0.2, sq: -1, k: 0 };
   }
   removeToken(id) {
     const tk = this.tokens.get(id);
     if (tk) { this.tokenRoot.remove(tk.group); this.tokens.delete(id); }
+  }
+  // Etiketleri ekranda sabit boyutta tut; siradaki oyuncununki buyuk ve ziplayan.
+  updateTags() {
+    const hpx = this.container.clientHeight || 600;
+    const fov = (this.camera.fov * Math.PI) / 180;
+    for (const tk of this.tokens.values()) {
+      const active = tk.id === this.current && this.view?.phase !== 'GAME_OVER';
+      if (active !== tk.active) { tk.active = active; tk.tag.material.map = active ? tk.tags.a : tk.tags.n; tk.tag.material.needsUpdate = true; }
+      const wp = tk.group.position;
+      const d = this.camera.position.distanceTo(wp);
+      const hh = (active ? 62 : 48) * ((2 * d * Math.tan(fov / 2)) / hpx);
+      const asp = tk.tag.material.map.userData.aspect;
+      tk.tag.scale.set(hh * asp, hh, 1);
+      tk.tag.position.y = 0.46 + (active ? 0.05 + 0.04 * Math.sin(this.pulse * 5) : 0);
+    }
+    // "piyonu bul": oyuncu kartina gelince piyondan yukari isik huzmesi
+    if (this.beam) {
+      const left = this.beam.until - performance.now();
+      if (left <= 0) { this.beam.mesh.parent?.remove(this.beam.mesh); this.beam = null; }
+      else this.beam.mesh.material.opacity = 0.34 + 0.2 * Math.sin(this.pulse * 8);
+    }
+  }
+  highlight(pid, ms = 2800) {
+    if (this.beam) { this.beam.mesh.parent?.remove(this.beam.mesh); this.beam = null; }
+    const tk = this.tokens.get(pid);
+    if (!tk || pid == null) return;
+    const col = new THREE.Color(PLAYER_COLORS[pid % PLAYER_COLORS.length]);
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 2.4, 32, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    mesh.position.y = 1.2; mesh.renderOrder = 20;
+    tk.group.add(mesh);
+    this.beam = { mesh, until: performance.now() + ms };
   }
   updateTokens(dt) {
     let moving = false;
@@ -381,7 +441,7 @@ export class Scene3D {
   orient(mesh, v, i = 0) {
     const q = new THREE.Quaternion();
     const E = new THREE.Euler();
-    const t = { 1: [0, 0, 0], 6: [Math.PI, 0, 0], 3: [0, 0, -Math.PI / 2], 4: [0, 0, Math.PI / 2], 2: [-Math.PI / 2, 0, 0], 5: [Math.PI / 2, 0, 0] }[v] || [0, 0, 0];
+    const t = { 1: [0, 0, 0], 6: [Math.PI, 0, 0], 3: [0, 0, Math.PI / 2], 4: [0, 0, -Math.PI / 2], 2: [-Math.PI / 2, 0, 0], 5: [Math.PI / 2, 0, 0] }[v] || [0, 0, 0];
     q.setFromEuler(E.set(...t));
     const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i ? 0.5 : -0.35);
     mesh.quaternion.copy(yaw.multiply(q));

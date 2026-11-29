@@ -31,6 +31,9 @@ export function decide(state, pid, bot, rand = Math.random, memo = {}) {
     case 'DEBT': return decideDebt(state, pid, P, rand, legal);
     case 'TRADE': return respondTrade(state, pid, P, E, rand, legal);
     case 'COMPOSE': return has('TRADE_CLOSE');
+    case 'RENT': return decideRent(state, pid, P, rand, legal);
+    case 'STAKE': return decideStake(state, pid, P, E, rand, R, has);
+    case 'PICK': return decidePick(state, pid, legal);
     case 'ROLL':
     case 'POST': {
       if (state.phase === 'ROLL' && me.inJail) {
@@ -44,6 +47,43 @@ export function decide(state, pid, bot, rand = Math.random, memo = {}) {
     default:
       return null;
   }
+}
+
+// ---------------------------------------------------------------- ek kartlar
+// Saklanan kira kartini kira nakdin ne kadarini yutuyorsa ona gore kullanir (nakit odakli botlar daha erken kullanir).
+function decideRent(s, pid, P, rand, legal) {
+  const me = s.players[pid];
+  const amt = s.pending.amt;
+  const ratio = amt / Math.max(1, me.cash);
+  const th = Math.max(0.03, 0.11 - 0.05 * P.t.cash + jit(rand, P, 0.03));
+  const free = me.held.find((h) => h.kind === 'rentFree');
+  const half = me.held.find((h) => h.kind === 'rentHalf');
+  const use = (c) => legal.find((a) => a.type === 'RENT_CARD' && a.id === c.id);
+  if (free && ratio >= th * (half ? 1.7 : 1)) return use(free);
+  if (half && ratio >= th * 0.7) return use(half);
+  if (free && ratio >= th) return use(free);
+  return legal.find((a) => a.type === 'RENT_PAY');
+}
+// Borsa: adil bahis (cift = +, tek = -); riskli botlar nakdin daha buyuk kismini yatirir, rezerv korunur.
+function decideStake(s, pid, P, E, rand, R, has) {
+  const me = s.players[pid];
+  const frac = clamp01(0.01 + 0.14 * E.risk * (1 + 0.5 * jit(rand, P, 0.5)));
+  const room = Math.max(0, me.cash - R * 0.8);
+  const unit = s.settings.mult * 10;
+  const amount = Math.floor(Math.min(me.cash * frac, room) / unit) * unit;
+  void has;
+  return { type: 'STOCK_BET', amount: Math.max(0, amount) };
+}
+// Renk grubu secimi: bina ruhsatinda en pahali, yikmada en az binali grup.
+function decidePick(s, pid, legal) {
+  const opts = legal.filter((a) => a.type === 'PICK_GROUP');
+  const score = (g) => {
+    const list = GROUPS[g];
+    const price = list.reduce((a, i) => a + SQUARES[i].price, 0);
+    const built = list.reduce((a, i) => a + s.props[i].houses * SQUARES[i].house, 0);
+    return s.pending.kind === 'build' ? price : -built;
+  };
+  return opts.sort((a, b) => score(b.group) - score(a.group))[0] || null;
 }
 
 // ---------------------------------------------------------------- satin alma

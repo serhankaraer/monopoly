@@ -28,9 +28,14 @@ Aynı ağdan oynamak için sunucu makinenin IP'sini kullan (örn. http://192.168
 - **Tahta**: tren/vapur istasyonu, elektrik/su, Kodes, Ücretsiz Otopark grafikleri; Jost yazı tipi. Satın alınan mülkün
   fiyat alanı sahibinin rengiyle boyanır; evler/otel renk bandının içinde durur (2B ve 3B). Otopark havuzu ortada para destesi olarak görünür.
 - **Piyonlar**: lobide seçilen küçük kurşun oyuncaklar (silindir şapka, yüksük, ördek, penguen, araba, köpek, kedi, para çantası).
-- **Üst çubuk**: oda, tur, sıra, çarpan, havuz, süre. Sol: oyuncu kartları. Alt: eylem paneli.
+- **Üst çubuk**: tur (en öndeki oyuncunun Başlangıç'tan geçiş sayısı) ve geçen oyun süresi, bankada kalan ev/otel, sıra, çarpan, oda, havuz. Sol: oyuncu kartları. Alt: eylem paneli.
+- **Piyon takibi**: her piyonun üstünde oyuncu adı ve rengi yazan etiket durur; sırası gelenin etiketi altın renkli ve ▶ işaretlidir. Oyuncu kartının üstüne gelince (ya da dokununca) piyonundan ışık huzmesi çıkar.
+- **Satın alınmamış mülkler**: her semtin yanında renk kutusu gösterilir.
+- **Zarlar** kemik renklidir. İflas olduğunda ekranda duyuru çıkar (borç, varlık, devralan oyuncu).
 
 ## Süreler
+
+Botlar her hamleden önce 2-5 sn düşünür (gizli karakter özelliği; ekranda gösterilmez).
 
 Zar/karar 30 sn · takas teklifi hazırlama 60 sn · gelen teklifi değerlendirme 60 sn.
 Teklif hazırlanırken ve teklif beklerken tur süresi durur; teklif bitince kalan süreden devam eder.
@@ -47,7 +52,14 @@ tamamlama, gelir potansiyeli, engelleme, nakit baskısı, ipotek bedeli ve Kodes
 ## Ayarlar (lobide)
 
 Oyuncu sayısı 2-6 · başlangıç parası · para çarpanı (varsayılan ×50.000) · oyun süresi
-(süresiz ya da 10 + (oyuncu-1)×5 dakikadan 120'ye, 5'er dk) · ev kuralları.
+(süresiz ya da 10 + (oyuncu-1)×5 dakikadan 120'ye, 5'er dk) · bina stoku (ev 32-48, otel 12-18; standardın en fazla 1,5 katı) · ev kuralları.
+
+Ev kuralları: Ücretsiz Otopark havuzu · Kodes'tekiler kira alır · Başlangıç'a tam inene çift maaş · eşit yapılaşma ·
+ilk turda mülk almama · müzayede · takas kilidi · **ayak basılan renk grubuna yapılaşma (varsayılan açık)** ·
+**kart tutarı bina çarpanı** (ev yok ×1 … otel ×6, varsayılan kapalı) · **takasta kira muafiyeti** (en fazla 5 tur, varsayılan kapalı) · **ek Şans/Kamu Fonu kartları** (her desteye 16 ek kart, varsayılan kapalı; saklanan kira/vergi/indirim kartları, borsa, bina ruhsatı, servet vergisi vb.).
+
+Borcunu tüm varlığıyla (nakit + ipotek + bina satışı) bile ödeyemeyen oyuncu kademeli satış olmadan anında iflas eder; varlıkları
+alacaklıya (banka ise müzayedeye) devredilir ve ekranda duyurulur.
 
 ## Sunucu ortam değişkenleri
 

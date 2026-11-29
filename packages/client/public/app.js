@@ -4,7 +4,7 @@ import { A, store, uid, toast, send, emit, sleep } from './state.js';
 import { BoardArt } from './boardart.js';
 import { lobbyView } from './lobby.js';
 import { Game } from './hud.js';
-import { closeModal, showCardPop } from './modals.js';
+import { closeModal, showCardPop, showBankrupt } from './modals.js';
 
 const $root = document.getElementById('root');
 export const art = new BoardArt();
@@ -99,6 +99,7 @@ function onEvents(m) {
     if (ev.t === 'move') A.animQueue.push(ev);
     else if (ev.t === 'dice') A.game?.onDice(ev.dice);
     else if (ev.t === 'card') showCardPop(ev, A.st?.view);
+    else if (ev.t === 'bankrupt') showBankrupt(ev, A.st?.view);
     A.game?.onEvent(ev);
   }
   runAnim();

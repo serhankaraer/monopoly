@@ -66,12 +66,33 @@ export function showCardPop(ev, v) {
   setTimeout(() => pop.remove(), 4300);
 }
 
+// ---------------------------------------------------------------- iflas duyurusu
+export function showBankrupt(ev, v) {
+  const who = v?.players[ev.pid]?.name ?? 'Oyuncu';
+  const to = ev.to != null ? v?.players[ev.to]?.name : null;
+  const box = document.getElementById('toasts');
+  const pop = h('div', { class: 'bankpop' },
+    h('div', { class: 'bp-title' }, 'İFLAS!'),
+    h('div', { class: 'bp-who' }, who),
+    h('div', { class: 'bp-text' }, ev.auto
+      ? `${fmt(ev.owed)} borcu, tüm varlığıyla (${fmt(ev.worth)}) bile ödenemiyor.`
+      : 'İflas ilan etti.'),
+    h('div', { class: 'bp-xfer' }, to
+      ? `Tüm varlıkları (${fmt(ev.cash)} nakit, ${ev.props.length} mülk) ${to} oyuncusuna devredildi.`
+      : `Varlıkları (${fmt(ev.cash)} nakit, ${ev.props.length} mülk) bankaya döndü.`));
+  box.append(pop);
+  const kill = () => { pop.classList.add('out'); setTimeout(() => pop.remove(), 500); };
+  pop.addEventListener('click', kill);
+  setTimeout(kill, 8000);
+}
+
 // ---------------------------------------------------------------- takas yardimcilari
 function sideView(title, side) {
   const items = [];
   if (side.cash) items.push(h('div', { class: 'tcash' }, `💰 ${fmt(side.cash)}`));
   for (const sq of side.props) items.push(propChip(sq));
   if (side.jailCards) items.push(h('div', {}, `🎟️ Kodes kartı ×${side.jailCards}`));
+  if (side.exempt) items.push(h('div', { class: 'texempt' }, `🛡️ ${side.exempt} tur kira muafiyeti`));
   if (!items.length) items.push(h('div', { class: 'small' }, '—'));
   return h('div', { class: 'tside' }, h('b', {}, title), items);
 }
@@ -97,6 +118,7 @@ export function openComposer(mode, preset) {
     give: new Set(preset?.give?.props || []), get: new Set(preset?.get?.props || []),
     giveCash: preset?.give?.cash ? String(preset.give.cash) : '', getCash: preset?.get?.cash ? String(preset.get.cash) : '',
     giveCards: preset?.give?.jailCards || 0, getCards: preset?.get?.jailCards || 0,
+    giveEx: preset?.give?.exempt || 0, getEx: preset?.get?.exempt || 0,
   };
   drawComposer();
 }
@@ -119,6 +141,10 @@ export function drawComposer() {
   const myCards = v.players[me].cards.length, theirCards = v.players[T.to].cards.length;
   const cardSel = (n, key) => (n ? h('label', { class: 'small' }, 'Kodes kartı ', h('select', { onchange: (e) => { T[key] = Number(e.target.value); } }, Array.from({ length: n + 1 }, (_, k) => h('option', { value: k, selected: T[key] === k }, k)))) : null);
   const counter = T.mode === 'counter';
+  const exSel = (key, label) => (v.settings.houseRules.rentExempt
+    ? h('label', { class: 'small texsel' }, '🛡️ ', label, ' ', h('select', { onchange: (e) => { T[key] = Number(e.target.value); } },
+      Array.from({ length: 6 }, (_, k) => h('option', { value: k, selected: T[key] === k }, k === 0 ? 'yok' : `${k} tur`))))
+    : null);
   timerEl = h('span', { class: 'mtimer' }, '');
   const content = h('div', { class: 'tradebuilder' },
     h('div', { class: 'mhead' }, h('h3', {}, counter ? 'Karşı Teklif' : 'Takas Teklifi'), timerEl),
@@ -127,9 +153,9 @@ export function drawComposer() {
       others.map((p) => h('option', { value: p.id, selected: p.id === T.to }, p.name)))),
     h('div', { class: 'trade2' },
       h('div', { class: 'tside' }, h('b', {}, 'Sen verirsin'), list(me, T.give),
-        h('label', { class: 'small' }, 'Nakit ', h('input', { class: 'num', placeholder: 'ör. 2,5 (Mn)', value: T.giveCash, oninput: (e) => { T.giveCash = e.target.value; } })), cardSel(myCards, 'giveCards')),
+        h('label', { class: 'small' }, 'Nakit ', h('input', { class: 'num', placeholder: 'ör. 2,5 (Mn)', value: T.giveCash, oninput: (e) => { T.giveCash = e.target.value; } })), cardSel(myCards, 'giveCards'), exSel('giveEx', 'Karşı taraf, mülklerime kira ödemesin:')),
       h('div', { class: 'tside' }, h('b', {}, 'Sen alırsın'), list(T.to, T.get),
-        h('label', { class: 'small' }, 'Nakit ', h('input', { class: 'num', placeholder: 'ör. 500 Bin', value: T.getCash, oninput: (e) => { T.getCash = e.target.value; } })), cardSel(theirCards, 'getCards'))),
+        h('label', { class: 'small' }, 'Nakit ', h('input', { class: 'num', placeholder: 'ör. 500 Bin', value: T.getCash, oninput: (e) => { T.getCash = e.target.value; } })), cardSel(theirCards, 'getCards'), exSel('getEx', 'Ben, onun mülklerine kira ödemeyeyim:'))),
     h('p', { class: 'small' }, 'İpotekli mülk alan, ipotek değerinin %10’unu işlem bedeli olarak öder.'),
     h('div', { class: 'btns' },
       h('button', { class: 'btn primary', onclick: () => submitComposer() }, counter ? 'Karşı Teklifi Gönder' : 'Teklifi Gönder'),
@@ -139,7 +165,7 @@ export function drawComposer() {
   ui.trade = keep;
   tickTimer();
 }
-function parseCash(s) {
+export function parseCash(s) {
   const t = String(s ?? '').trim();
   if (!t) return 0;
   if (/^\d+([.,]\d+)?$/.test(t)) { // birimsiz sayi: ceker carpanla ise 'Mn' say, degilse oldugu gibi
@@ -152,9 +178,9 @@ function submitComposer() {
   const T = ui.trade;
   const gc = parseCash(T.giveCash), tc = parseCash(T.getCash);
   if (Number.isNaN(gc) || Number.isNaN(tc) || gc < 0 || tc < 0) { toast('Nakit tutarı anlaşılamadı. Örnek: 2,5 Mn', 'err'); return; }
-  const give = { cash: gc, props: [...T.give], jailCards: T.giveCards };
-  const get = { cash: tc, props: [...T.get], jailCards: T.getCards };
-  if (!give.cash && !give.props.length && !give.jailCards && !get.cash && !get.props.length && !get.jailCards) { toast('Teklif boş.', 'err'); return; }
+  const give = { cash: gc, props: [...T.give], jailCards: T.giveCards, exempt: T.giveEx || 0 };
+  const get = { cash: tc, props: [...T.get], jailCards: T.getCards, exempt: T.getEx || 0 };
+  if (!give.cash && !give.props.length && !give.jailCards && !give.exempt && !get.cash && !get.props.length && !get.jailCards && !get.exempt) { toast('Teklif boş.', 'err'); return; }
   act({ type: T.mode === 'counter' ? 'TRADE_COUNTER' : 'TRADE_PROPOSE', to: T.to, give, get });
 }
 function cancelComposer() {

@@ -118,13 +118,13 @@ export class View2D {
         const cur = p.id === this.current && v.phase !== 'GAME_OVER';
         ctx.save();
         ctx.translate(x, y);
-        ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(1, 17, 21, 7, 0, 0, 7); ctx.fill();
+        ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(1, 13, 15, 5.5, 0, 0, 7); ctx.fill();
         ctx.fillStyle = col; ctx.strokeStyle = cur ? '#ffe08a' : '#161616'; ctx.lineWidth = cur ? 4 : 2;
-        ctx.beginPath(); ctx.ellipse(0, 15, 20, 7.5, 0, 0, 7); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(0, 11, 14.5, 5.5, 0, 0, 7); ctx.fill(); ctx.stroke();
         const im = this.sprite(p.piece || 'silindir');
         if (im.complete && im.naturalWidth) {
-          const h = 50, w = (im.naturalWidth / im.naturalHeight) * h;
-          ctx.drawImage(im, -w / 2, 15 - h + 5, w, h);
+          const h = 36, w = (im.naturalWidth / im.naturalHeight) * h;
+          ctx.drawImage(im, -w / 2, 11 - h + 4, w, h);
         }
         ctx.restore();
         void key;

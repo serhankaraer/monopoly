@@ -53,10 +53,15 @@ test('sinif ve kademe sinirlari', () => {
   }
 });
 
-test('dusunme gecikmesi 1000-3000 ms', () => {
-  assert.equal(thinkDelayMs({ micro: { think: 0 } }), 1000);
-  assert.equal(thinkDelayMs({ micro: { think: 1 } }), 3000);
-  assert.equal(thinkDelayMs({ micro: { think: 0.5 } }), 2000);
+test('dusunme gecikmesi 5000-8000 ms', () => {
+  assert.equal(thinkDelayMs({ micro: { think: 0 } }), 5000);
+  assert.equal(thinkDelayMs({ micro: { think: 1 } }), 8000);
+  assert.equal(thinkDelayMs({ micro: { think: 0.5 } }), 6500);
+  const r = lcg(3);
+  for (let i = 0; i < 500; i++) {
+    const d = thinkDelayMs({ micro: { think: r() } }, r);
+    assert.ok(d >= 5000 && d <= 8000, String(d));
+  }
 });
 
 test('isimler: 100 benzersiz, secim tekrarsiz', () => {

@@ -299,11 +299,11 @@ test('lobi: piyon secimi benzersiz, bot arketipi/seviye bilgisi, toplu bot bandi
 });
 
 test('takas penceresi: 60 sn hazirlama suresi, tur suresi durur', async () => {
-  const { app, port } = await boot({ botDelayScale: 5 });
+  const { app, port } = await boot({ botDelayScale: 0.5 });
   const a = new Client(port);
   await a.send({ type: 'create', name: 'Takas', token: tok(12) });
   await a.next((m) => m.type === 'joined');
-  await a.send({ type: 'lobby.set', playerCount: 2 });
+  await a.send({ type: 'lobby.set', playerCount: 2, settings: { houseRules: { tradeLock: false } } });
   await a.send({ type: 'start' });
   let st = await a.next((m) => m.type === 'state');
   while (st.view.current !== 0) st = await a.next((m) => m.type === 'state', 20000);

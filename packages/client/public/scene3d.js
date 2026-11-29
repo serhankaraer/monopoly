@@ -7,7 +7,7 @@ import { PLAYER_COLORS } from './util.js';
 
 const S = 0.01; // 1 SVG birimi = 0.01 dunya birimi (tahta 12x12)
 export const toWorld = (X, Y) => [(X - 600) * S, (Y - 600) * S];
-const TOKEN_SCALE = 0.5;
+const TOKEN_SCALE = 0.36;
 
 // Token duracagi yerel noktalar (kare ici yuvalar)
 const SLOTS = [[50, 92], [28, 78], [72, 78], [28, 112], [72, 112], [50, 62]];
@@ -57,8 +57,8 @@ export class Scene3D {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
+    r.toneMapping = THREE.NeutralToneMapping;
+    r.toneMappingExposure = 1.0;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.domElement.className = 'gl';
@@ -85,8 +85,8 @@ export class Scene3D {
   // ---------------------------------------------------------------- kurulum
   buildLights() {
     const sc = this.scene;
-    sc.add(new THREE.HemisphereLight(0xe8f4ec, 0x20382c, 0.85));
-    const sun = new THREE.DirectionalLight(0xfff4e0, 2.1);
+    sc.add(new THREE.HemisphereLight(0xffffff, 0x4a6a58, 1.6));
+    const sun = new THREE.DirectionalLight(0xfff8ec, 3.2);
     sun.position.set(-5, 10, 6);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -116,7 +116,7 @@ export class Scene3D {
     this.tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     this.tex.generateMipmaps = true;
     this.tex.minFilter = THREE.LinearMipmapLinearFilter;
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.MeshStandardMaterial({ map: this.tex, roughness: 0.85, metalness: 0 }));
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.MeshStandardMaterial({ map: this.tex, color: 0x9a9a9a, emissiveMap: this.tex, emissive: 0xffffff, emissiveIntensity: 0.6, roughness: 0.9, metalness: 0 }));
     top.rotation.x = -Math.PI / 2; top.position.y = 0.002; top.receiveShadow = true; top.name = 'board';
     this.boardMesh = top;
     const slab = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.32, 12.5), new THREE.MeshStandardMaterial({ color: 0xe8ead6, roughness: 0.7 }));
@@ -321,7 +321,7 @@ export class Scene3D {
     if (this.curRing) { this.curRing.parent?.remove(this.curRing); this.curRing = null; }
     const cur = this.tokens.get(this.current);
     if (cur && this.view?.phase !== 'GAME_OVER') {
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.37, 40), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.23, 0.29, 40), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012;
       cur.group.add(ring); this.curRing = ring;
     }
@@ -334,9 +334,9 @@ export class Scene3D {
     const group = new THREE.Group();
     // oyuncu renginde taban
     const col = new THREE.Color(PLAYER_COLORS[p.id % PLAYER_COLORS.length]);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.03, 40), new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.2 }));
-    base.position.y = 0.015; base.castShadow = true; base.receiveShadow = true;
-    model.position.y = 0.03;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.205, 0.026, 40), new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.2 }));
+    base.position.y = 0.013; base.castShadow = true; base.receiveShadow = true;
+    model.position.y = 0.026;
     group.add(base, model);
     this.tokenRoot.add(group);
     return { id: p.id, piece: p.piece, group, model, color: base, target: null, from: null, t: 1, dur: 0.2, hop: 0.2, sq: -1, k: 0 };

@@ -174,7 +174,7 @@ export class Room {
     if (st.startCash != null && START_CASH_OPTIONS.includes(Number(st.startCash))) this.settings.startCash = Number(st.startCash);
     if ('timeLimitMinutes' in st) this.settings.timeLimitMinutes = st.timeLimitMinutes == null ? null : clampInt(st.timeLimitMinutes, 1, 1000, null);
     if (st.houseRules && typeof st.houseRules === 'object') {
-      for (const k of ['freeParkingJackpot', 'rentInJail', 'doubleGoLanding', 'evenBuild', 'noBuyFirstLap', 'auction']) {
+      for (const k of ['freeParkingJackpot', 'rentInJail', 'doubleGoLanding', 'evenBuild', 'noBuyFirstLap', 'auction', 'tradeLock']) {
         if (k in st.houseRules) this.settings.houseRules[k] = !!st.houseRules[k];
       }
     }
@@ -371,10 +371,7 @@ export class Room {
     if (this.isBotSeat(actor)) {
       const seat = this.seats[actor];
       const bot = seat.bot || (seat.bot = generateBot(this.rand)); seat.memo ||= {};
-      let delay = thinkDelayMs(bot);
-      if (g.phase === 'AUCTION') delay *= 0.5;
-      if (g.phase === 'DEBT') delay = Math.min(delay, 800);
-      delay = Math.min(delay * this.opts.botDelayScale, untilDeadline);
+      const delay = Math.min(thinkDelayMs(bot, this.rand) * this.opts.botDelayScale, untilDeadline);
       this.timer = setTimeout(() => this.botMove(actor), delay);
     } else {
       this.timer = setTimeout(() => this.timeout(g.seq, actor), untilDeadline + 50);

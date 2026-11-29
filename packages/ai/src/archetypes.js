@@ -49,4 +49,4 @@ export function generateBot(rand = Math.random, opts = {}) {
 export function generateTraits(rand = Math.random) {
   return generateBot(rand).traits;
 }
-export const botSummary = (b) => ({ archetype: b.archetype, level: b.level, cls: b.cls, avg: b.avg, traits: b.traits, micro: b.micro });
+export const botSummary = (b) => ({ archetype: b.archetype, level: b.level, cls: b.cls, avg: b.avg, traits: b.traits });

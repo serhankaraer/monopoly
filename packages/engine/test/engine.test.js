@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {
   SQUARES, PROP_SQUARES, GROUPS, CHANCE, CHEST, BASE,
   createGame, applyAction, validate, legalActions, autoAction, nextLiquidation,
-  rentFor, netWorth, finishByTime, fmt, timeLimitOptions, normalizeSettings,
+  rentFor, netWorth, finishByTime, fmt, timeLimitOptions, normalizeSettings, tradeStatus,
 } from '../src/index.js';
 
 const T0 = 1_700_000_000_000;
 const mk = (n = 3, settings = {}, seed = 1) =>
-  createGame({ players: Array.from({ length: n }, (_, i) => ({ name: 'O' + i })), settings, seed, now: T0 });
+  createGame({ players: Array.from({ length: n }, (_, i) => ({ name: 'O' + i })), settings: { ...settings, houseRules: { tradeLock: false, ...(settings.houseRules || {}) } }, seed, now: T0 });
 
 // testlerde durumu dogrudan kurmak icin yardimcilar
 const act = (s, pid, a, now = T0, dice) => {
@@ -686,4 +686,35 @@ test('netWorth mulk ve bina icerir', () => {
   s.props[39].houses = 2;
   s.players[0].cash = 0;
   assert.equal(netWorth(s, 0), (400 + 2 * 200) * 50000);
+});
+
+test('takas kilidi: mulklerin %70\'i alinmadan ya da set tamamlanmadan takas kapali', () => {
+  let s = mk(3, { houseRules: { tradeLock: true } });
+  const a = s.current;
+  const b = (a + 1) % 3;
+  assert.ok(tradeStatus(s).locked);
+  assert.ok(!legalActions(s, a).some((x) => x.type === 'TRADE_OPEN' || x.type === 'TRADE_PROPOSE'));
+  assert.ok(validate(s, a, { type: 'TRADE_OPEN' }));
+  // 19 mulk sahipli: hala kilitli (28 mulkun %70'i = 20)
+  s = JSON.parse(JSON.stringify(s));
+  const props = PROP_SQUARES.filter((i) => ![1, 3].includes(i));
+  props.slice(0, 19).forEach((i, k) => { s.props[i].owner = k % 3 === a ? b : (k % 3 === b ? (b + 1) % 3 : a); });
+  // renk setlerini bozmak icin dagitim 3 oyuncuya donusumlu; tam set yok
+  assert.ok(tradeStatus(s).locked, 'tam set yokken 19 mulk kilitli');
+  props.slice(19, 20).forEach((i) => { s.props[i].owner = a; });
+  assert.ok(!tradeStatus(s).locked, '20 mulk: acik');
+  assert.ok(legalActions(s, a).some((x) => x.type === 'TRADE_OPEN'));
+  // Tam renk seti varsa 20 mulkten az olsa da acik
+  let t = mk(3, { houseRules: { tradeLock: true } });
+  t = JSON.parse(JSON.stringify(t));
+  t.props[1].owner = t.current; t.props[3].owner = t.current;
+  assert.ok(!tradeStatus(t).locked, 'kahverengi set tamam: acik');
+  assert.ok(legalActions(t, t.current).some((x) => x.type === 'TRADE_OPEN'));
+  // Istasyon/kurum seti renk seti sayilmaz
+  let u = mk(3, { houseRules: { tradeLock: true } });
+  u = JSON.parse(JSON.stringify(u));
+  for (const i of [5, 15, 25, 35]) u.props[i].owner = u.current;
+  assert.ok(tradeStatus(u).locked, 'dort istasyon renk seti degil');
+  // Kural kapaliysa kilit yok
+  assert.ok(!tradeStatus(mk(3, { houseRules: { tradeLock: false } })).locked);
 });

@@ -22,7 +22,7 @@ export function playGame(seed, bots, turnCap = 400) {
   const n = bots.length;
   const rand = lcg(seed * 977 + 13);
   const memos = bots.map(() => ({}));
-  let s = createGame({ players: bots.map((_, i) => ({ name: 'B' + i })), settings: {}, seed, now: 0 });
+  let s = createGame({ players: bots.map((_, i) => ({ name: 'B' + i })), settings: { houseRules: { tradeLock: false } }, seed, now: 0 });
   const m = { builds: 0, props: 0, rail: 0, tradesProp: 0, tradesAcc: 0, tradesResp: 0, tradesRespAcc: 0, counters: 0, paid: 0, paidN: 0, mortgages: 0, forced: 0, buyCount: 0, declines: 0, minCash: Infinity, cashSum: 0, cashN: 0, jailStay: 0, oppMono: 0 };
   let now = 0, steps = 0;
   const snaps = {};

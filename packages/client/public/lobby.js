@@ -12,6 +12,7 @@ const RULE_LABELS = {
   freeParkingJackpot: 'Vergi ve cezalar Ücretsiz Otopark\'ta birikir, oraya inen alır',
   doubleGoLanding: 'Başlangıç\'a tam inene çifte maaş',
   noBuyFirstLap: 'İlk turda mülk satın alınamaz',
+  tradeLock: 'Mülklerin %70\'i satın alınana (ya da bir renk seti tamamlanana) kadar takas kapalı',
 };
 const BANDS = [
   { label: 'Çok zayıf – Orta', min: 1, max: 3 },

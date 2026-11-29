@@ -18,6 +18,7 @@ export class Game {
     this.art = art;
     this.bid = '';
     this.logOpen = false;
+    this.freeOpen = store.get('freeOpen') ?? (window.innerWidth > 860);
     this.panel = null; // 'camera' | 'props'
     this.follow = false;
     this.lastLog = 0;
@@ -49,8 +50,9 @@ export class Game {
       action: h('div', { class: 'action' }),
       camera: h('div', { class: 'popover cam', hidden: true }),
       props: h('div', { class: 'propspanel', hidden: true }),
+      free: h('div', { class: 'freebox' }),
     };
-    this.el = h('div', { class: 'game' }, E.stage, E.info, E.timer, E.tools, E.log, E.players, E.action, E.camera, E.props);
+    this.el = h('div', { class: 'game' }, E.stage, E.info, E.timer, E.tools, E.log, E.players, E.action, E.free, E.camera, E.props);
     root.append(this.el);
     this.buildTools();
     this.buildCameraMenu();
@@ -154,7 +156,7 @@ export class Game {
   update(m, prev) {
     this.refreshScene();
     if (A.mode === '3d' && this.s3 && !this.diceInit && m.view.dice) { this.s3.setDice(m.view.dice); }
-    this.renderInfo(); this.updatePlayers(); this.renderLog(); this.renderAction(); this.tick();
+    this.renderInfo(); this.updatePlayers(); this.renderLog(); this.renderAction(); this.renderFree(); this.tick();
     if (this.panel === 'props') this.renderProps();
     syncTradeModals(m);
     // sira bana gectiyse kisa bir uyari
@@ -178,7 +180,7 @@ export class Game {
   tick() {
     const m = A.st; if (!m) return;
     const box = this.E.timer, v = m.view;
-    if (v.phase === 'GAME_OVER') { box.replaceChildren(); return; }
+    if (v.phase === 'GAME_OVER' || m.seats?.[m.actor]?.bot) { box.replaceChildren(); return; } // botlar icin sure gosterilmez
     const left = Math.max(0, (m.deadline - now()) / 1000);
     const actor = v.players[m.actor];
     const phaseLabel = { COMPOSE: 'Teklif hazırlanıyor', TRADE: 'Teklif değerlendiriliyor', ROLL: '', POST: '', BUY: '', AUCTION: 'Müzayede', DEBT: 'Borç' }[v.phase] || '';
@@ -260,7 +262,9 @@ export class Game {
       if (hasL('JAIL_USE_CARD')) row.append(btn('Kodes Kartını Kullan', { type: 'JAIL_USE_CARD' }, ''));
       if (hasL('END_TURN')) row.append(btn('Turu Bitir', { type: 'END_TURN' }, v.extraRoll ? '' : 'primary'));
       if (hasL('TRADE_OPEN')) row.append(btn('🤝 Takas', { type: 'TRADE_OPEN' }, ''));
+      else if (v.tradeInfo?.locked) row.append(h('button', { class: 'btn', disabled: true, title: 'Takas, mülklerin %70\'i satın alınınca ya da bir renk seti tamamlanınca açılır.' }, '🤝 Takas'));
       box.append(row);
+      if (v.tradeInfo?.locked) box.append(h('p', { class: 'small tlock' }, `Takas kapalı: ${v.tradeInfo.owned}/${v.tradeInfo.need} mülk satın alındı. Bir renk seti tamamlanırsa da açılır.`));
     } else if (v.phase === 'BUY') {
       const sq = v.buy.sq;
       if (m.actor !== me) return note(`${name(m.actor)}, ${SQUARES[sq].name} mülkünü alıp almayacağına karar veriyor.`);
@@ -318,6 +322,30 @@ export class Game {
       h('div', { class: 'btns' },
         A.host ? h('button', { class: 'btn primary', onclick: () => send({ type: 'rematch' }) }, 'Yeniden Oyna (Lobiye Dön)') : h('span', { class: 'small' }, 'Oda sahibi yeniden başlatabilir.'),
         h('button', { class: 'btn', onclick: leaveRoom }, 'Odadan Çık')));
+  }
+
+  // ------------------------------------------------------------ sahipsiz mulkler (sagda)
+  renderFree() {
+    const m = A.st; if (!m) return;
+    const v = m.view, box = this.E.free;
+    const free = Object.keys(v.props).map(Number).filter((i) => v.props[i].owner == null).sort((a, b) => a - b);
+    const sig = `${this.freeOpen}|${v.settings.mult}|${free.join(',')}`;
+    if (sig === this.freeSig) return;
+    this.freeSig = sig;
+    const head = h('button', { class: 'freehead', onclick: () => { this.freeOpen = !this.freeOpen; store.set('freeOpen', this.freeOpen); this.freeSig = ''; this.renderFree(); } },
+      h('span', {}, 'Satın alınmamış'), h('b', {}, `${free.length}`), h('span', { class: 'fchev' }, this.freeOpen ? '▾' : '▸'));
+    box.hidden = !free.length;
+    if (!this.freeOpen) return box.replaceChildren(head);
+    const groups = new Map();
+    for (const sq of free) {
+      const q = SQUARES[sq];
+      const key = q.type === 'street' ? `g${q.group}` : q.type;
+      if (!groups.has(key)) groups.set(key, { color: q.type === 'street' ? GROUP_COLORS[q.group] : q.type === 'station' ? '#3a3f45' : '#8a8f96', items: [] });
+      groups.get(key).items.push(sq);
+    }
+    box.replaceChildren(head, h('div', { class: 'freelist' }, [...groups.values()].map((g) =>
+      h('div', { class: 'fgrp', style: { '--gc': g.color } }, g.items.map((sq) =>
+        h('button', { class: 'frow', title: 'Tapuyu göster', onclick: () => showDeed(sq) }, h('span', { class: 'fn' }, SQUARES[sq].name), h('span', { class: 'fp' }, money(SQUARES[sq].price))))))));
   }
 
   // ------------------------------------------------------------ mulkler paneli

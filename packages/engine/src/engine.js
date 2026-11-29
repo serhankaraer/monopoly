@@ -23,6 +23,7 @@ export function defaultSettings() {
       evenBuild: true,
       noBuyFirstLap: false,
       auction: true,
+      tradeLock: true, // mulklerin %70'i satin alinmadan (ya da bir renk seti tamamlanmadan) takas yok
     },
   };
 }
@@ -175,8 +176,23 @@ export function createGame({ players, settings, seed, now }) {
   return s;
 }
 
+// Takas kilidi: mulklerin %70'i sahiplenilene ya da bir oyuncu bir renk setini tamamlayana dek takas kapali.
+export const TRADE_UNLOCK_PCT = 0.7;
+export function tradeStatus(s) {
+  const need = Math.ceil(PROP_SQUARES.length * TRADE_UNLOCK_PCT);
+  const owned = PROP_SQUARES.filter((i) => s.props[i].owner != null).length;
+  if (!s.settings.houseRules.tradeLock) return { locked: false, owned, need };
+  const fullSet = Object.values(GROUPS).some((list) => {
+    const o = s.props[list[0]].owner;
+    return o != null && list.every((i) => s.props[i].owner === o);
+  });
+  return { locked: owned < need && !fullSet, owned, need };
+}
+const TRADE_LOCK_MSG = (t) => `Takas henüz kapalı: mülklerin %70'i (${t.need}) satın alınmalı ya da bir oyuncu bir renk setini tamamlamalı (şu an ${t.owned}).`;
+
 export function viewFor(s) {
   const v = clone(s);
+  v.tradeInfo = tradeStatus(s);
   delete v.rng;
   v.decks = { chance: { left: s.decks.chance.order.length }, chest: { left: s.decks.chest.order.length } };
   return v;
@@ -320,12 +336,14 @@ export function validate(s, pid, a) {
     case 'TRADE_OPEN':
       if (!manageAllowed(s, pid)) return 'Şu an takas teklif edemezsin.';
       if (alive(s).length < 2) return 'Takas edecek oyuncu yok.';
+      if (tradeStatus(s).locked) return TRADE_LOCK_MSG(tradeStatus(s));
       return null;
     case 'TRADE_CLOSE':
       if (s.phase !== 'COMPOSE' || s.actor !== pid) return 'Takas penceresi açık değil.';
       return null;
     case 'TRADE_PROPOSE': {
       if (!manageAllowed(s, pid) && !(s.phase === 'COMPOSE' && s.actor === pid && s.current === pid)) return 'Şu an takas teklif edemezsin.';
+      if (tradeStatus(s).locked) return TRADE_LOCK_MSG(tradeStatus(s));
       return offerError(s, pid, a);
     }
     case 'TRADE_COUNTER': {
@@ -373,7 +391,7 @@ export function legalActions(s, pid) {
       add({ type: 'MORTGAGE', sq });
       add({ type: 'UNMORTGAGE', sq });
     }
-    if (manageAllowed(s, pid) && alive(s).length > 1) out.push({ type: 'TRADE_OPEN' }, { type: 'TRADE_PROPOSE' });
+    if (manageAllowed(s, pid) && alive(s).length > 1 && !tradeStatus(s).locked) out.push({ type: 'TRADE_OPEN' }, { type: 'TRADE_PROPOSE' });
   };
   switch (s.phase) {
     case 'ROLL':

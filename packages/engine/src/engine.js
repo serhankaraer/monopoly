@@ -1127,7 +1127,7 @@ export function cardText(s, card, km = 1) {
     .replace('{a}', fmt(MK(s, e.amt || 0, km)))
     .replace('{h}', fmt(MK(s, e.house || 0, km)))
     .replace('{o}', fmt(MK(s, e.hotel || 0, km)))
-    .replace('{c}', fmt(Math.round((e.k === 'wealthTax' ? s.settings.startCash * s.settings.mult : M(s, e.cap || 0)) * km)));
+    .replace('{c}', fmt(MK(s, e.cap || 0, km)));
 }
 
 function drawCard(s, pid, deckName, now, ev) {
@@ -1307,7 +1307,7 @@ function extraCard(s, pid, e, km, now, ev) {
       const mode = e.k;
       const opts = groupOptions(s, pid, mode);
       if (!opts.length) {
-        if (mode === 'build') return gainCash(s, pid, A, ev, 'bina ruhsatı (set yok)');
+        if (mode === 'build') return gainCash(s, pid, A * ownedSquares(s, pid).length, ev, 'bina ruhsatı (set yok)');
         return charge(s, pid, null, A, 'kaçak kat', ev);
       }
       if (opts.length === 1) return mode === 'build' ? buildGroup(s, pid, opts[0], ev) : demolishGroup(s, pid, opts[0], ev);
@@ -1335,7 +1335,7 @@ function extraCard(s, pid, e, km, now, ev) {
       return gainCash(s, who, A, ev, 'dayanışma fonu');
     }
     case 'wealthTax':
-      return charge(s, pid, null, Math.min(Math.floor(netWorth(s, pid) * e.pct), Math.round(s.settings.startCash * s.settings.mult * km)), 'servet vergisi', ev);
+      return charge(s, pid, null, Math.min(Math.floor(netWorth(s, pid) * e.pct), MK(s, e.cap, km)), 'servet vergisi', ev);
     case 'strike':
       p.strike = true;
       return;

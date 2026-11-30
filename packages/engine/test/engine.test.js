@@ -947,7 +947,7 @@ test('ek kart: hirsizlik, mevduat, sponsorluk, kart carpani ile', () => {
   give(u, a3, [1, 5]);
   u.players[a3].cash = 1_000_000;
   u = drawAt(u, a3, 7, 'chance', 'x10').state;
-  assert.equal(u.players[a3].cash, 1_000_000 + 5 * 50000 * 1.5 * 2);
+  assert.equal(u.players[a3].cash, 1_000_000 + 20 * 50000 * 1.5 * 2);
 });
 
 test('ek kart: bina ruhsati secimle bedava bina, yikma, set yoksa baz tutar', () => {
@@ -968,11 +968,12 @@ test('ek kart: bina ruhsati secimle bedava bina, yikma, set yoksa baz tutar', ()
   assert.equal(t.props[6].houses + t.props[8].houses + t.props[9].houses, 3);
   assert.equal(t.props[1].houses, 0);
   assert.notEqual(t.phase, 'PICK');
-  // set yok -> 20 baz
+  // set yok -> sahip olunan her mulk icin 20 baz
   let u = xs(); const a3 = u.current;
+  give(u, a3, [1, 5]);
   const c = u.players[a3].cash;
   u = drawAt(u, a3, 7, 'chance', 'x11').state;
-  assert.equal(u.players[a3].cash, c + 20 * 50000);
+  assert.equal(u.players[a3].cash, c + 2 * 20 * 50000);
   // yikma
   let v = xs(); const a4 = v.current;
   give(v, a4, [1, 3]);
@@ -1036,13 +1037,13 @@ test('ek kart: faiz affi, kira zammi, hayirseverlik, indirim', () => {
 
 test('ek kart: kamu fonu servet vergisi, grev, yatirim tesviki, maas zammi', () => {
   let s = xs(); const a = s.current;
-  s.players[a].cash = 100_000_000; // 2 katina kadar degil: %20 = 20 Mn < 75 Mn
+  s.players[a].cash = 100_000_000; // %20 = 20 Mn > ust sinir 200 baz = 10 Mn
   s = drawAt(s, a, 17, 'chest', 'y1').state;
-  assert.equal(s.players[a].cash, 80_000_000);
+  assert.equal(s.players[a].cash, 90_000_000);
   let t = xs(); const a2 = t.current;
-  t.players[a2].cash = 1_000_000_000; // %20 = 200 Mn > baslangic parasi 75 Mn
+  t.players[a2].cash = 1_000_000_000; // %20 = 200 Mn > ust sinir 10 Mn
   t = drawAt(t, a2, 17, 'chest', 'y1').state;
-  assert.equal(t.players[a2].cash, 925_000_000);
+  assert.equal(t.players[a2].cash, 990_000_000);
   // grev: kira alinamaz, Baslangic'tan gecince biter
   let u = xs(); const a3 = u.current, b3 = 1 - a3;
   u = drawAt(u, a3, 17, 'chest', 'y2').state;
@@ -1057,7 +1058,7 @@ test('ek kart: kamu fonu servet vergisi, grev, yatirim tesviki, maas zammi', () 
   let v = xs(); const a4 = v.current;
   const c4 = v.players[a4].cash;
   v = drawAt(v, a4, 17, 'chest', 'y3').state;
-  assert.equal(v.players[a4].cash, c4 + 600 * 50000);
+  assert.equal(v.players[a4].cash, c4 + 250 * 50000);
   assert.equal(v.players[a4].noSalary, 2);
   v.players[a4].pos = 38;
   v = act(v, a4, { type: 'END_TURN' }).state;
@@ -1079,11 +1080,11 @@ test('ek kart: emlak vergisi, dayanisma, mirasyedi, vergi affi, af, sponsorluk, 
   give(s, a, [1, 3, 5]);
   const c = s.players[a].cash;
   s = drawAt(s, a, 17, 'chest', 'y4').state;
-  assert.equal(s.players[a].cash, c - 3 * 4 * 50000);
+  assert.equal(s.players[a].cash, c - 3 * 25 * 50000);
   let t = xs(); const a2 = t.current, b2 = 1 - a2;
   t.players[b2].cash = 1_000_000;
   t = drawAt(t, a2, 17, 'chest', 'y6').state;
-  assert.equal(t.players[b2].cash, 1_000_000 + 60 * 50000);
+  assert.equal(t.players[b2].cash, 1_000_000 + 150 * 50000);
   let u = xs(); const a3 = u.current, b3 = 1 - a3;
   const ca = u.players[a3].cash, cb = u.players[b3].cash;
   u = drawAt(u, a3, 17, 'chest', 'y9').state;
@@ -1107,12 +1108,12 @@ test('ek kart: emlak vergisi, dayanisma, mirasyedi, vergi affi, af, sponsorluk, 
   give(x, a6, [1, 5, 12]); x.props[1].houses = 1;
   const c6 = x.players[a6].cash;
   x = drawAt(x, a6, 17, 'chest', 'y16').state;
-  assert.equal(x.players[a6].cash, c6 + 2 * 10 * 50000);
+  assert.equal(x.players[a6].cash, c6 + 2 * 40 * 50000);
   let y = xs(); const a7 = y.current;
   give(y, a7, [1, 5, 12]); y.props[1].houses = 1;
   const c7 = y.players[a7].cash;
   y = drawAt(y, a7, 17, 'chest', 'y17').state;
-  assert.equal(y.players[a7].cash, c7 + 2 * 6 * 50000);
+  assert.equal(y.players[a7].cash, c7 + 2 * 30 * 50000);
   let z = xs(); const a8 = z.current;
   give(z, a8, [1, 5, 12]); z.props[5].mortgaged = true; z.props[12].mortgaged = true;
   const c8 = z.players[a8].cash;
@@ -1161,12 +1162,12 @@ test('ek kart: ucretsiz tapu, kira iadesi ve bagis', () => {
   for (let i = 0; i < 40; i++) if (t.props[i] && t.props[i].owner == null && SQUARES[i].price != null) t.props[i].owner = 1 - a2;
   const c2 = t.players[a2].cash;
   t = drawAt(t, a2, 7, 'chance', 'x19').state;
-  assert.equal(t.players[a2].cash, c2 + 10 * 50000);
+  assert.equal(t.players[a2].cash, c2 + 50 * 50000);
   // kira iadesi: odenmemisse 15 baz
   let u = xs(); const a3 = u.current;
   const c3 = u.players[a3].cash;
   u = drawAt(u, a3, 17, 'chest', 'y20').state;
-  assert.equal(u.players[a3].cash, c3 + 15 * 50000);
+  assert.equal(u.players[a3].cash, c3 + 150 * 50000);
   // son kira geri alinir
   let v = xs(); const a4 = v.current;
   v.players[a4].lastRent = { owner: 1 - a4, amt: 7_000_000 };

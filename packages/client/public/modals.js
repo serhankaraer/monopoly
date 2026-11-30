@@ -24,7 +24,11 @@ const gcol = (q) => (q.type === 'street' ? GROUP_COLORS[q.group] : '#8a8f8c');
 
 export function propChip(sq) {
   const q = SQUARES[sq];
-  return h('div', { class: 'propcard' }, h('i', { style: { background: gcol(q) } }), h('b', {}, q.name), h('span', {}, money(q.price)));
+  return h('div', { class: 'propcard' }, h('i', { style: { background: gcol(q) } }), h('b', {}, q.name), bldTag(sq), h('span', {}, money(q.price)));
+}
+function bldTag(sq) {
+  const n = A.st?.view?.props?.[sq]?.houses || 0;
+  return n ? h('small', { class: 'bldtag' }, n === 5 ? ' 🏨' : ` 🏠×${n}`) : null;
 }
 
 // ---------------------------------------------------------------- mulk karti
@@ -126,16 +130,19 @@ export function drawComposer() {
   const m = A.st, v = m.view, me = m.you, T = ui.trade;
   if (!T) return;
   const others = v.players.filter((p) => p.id !== me && !p.bankrupt);
-  const locked = (sq) => { const q = SQUARES[sq]; return q.type === 'street' && GROUPS[q.group].some((i) => v.props[i].houses > 0); };
   const list = (pid, set) => {
     const sqs = Object.keys(v.props).map(Number).filter((i) => v.props[i].owner === pid).sort((a, b) => a - b);
     if (!sqs.length) return h('div', { class: 'small' }, 'Mülk yok');
     return h('div', { class: 'tlist' }, sqs.map((sq) => {
       const q = SQUARES[sq];
-      const dis = locked(sq);
-      return h('label', { class: `tp${dis ? ' dis' : ''}`, title: dis ? 'Bu renk grubunda bina var; takas edilemez.' : '' },
-        h('input', { type: 'checkbox', checked: set.has(sq), disabled: dis, onchange: (e) => { e.target.checked ? set.add(sq) : set.delete(sq); } }),
-        h('i', { style: { background: gcol(q) } }), q.name, v.props[sq].mortgaged ? h('small', {}, ' (ipotekli)') : '');
+      const built = q.type === 'street' && GROUPS[q.group].some((i) => v.props[i].houses > 0);
+      return h('label', { class: 'tp', title: built ? 'Bu renk grubunda bina var; grubun tüm mülkleri birlikte, binalarıyla devredilir.' : '' },
+        h('input', { type: 'checkbox', checked: set.has(sq), onchange: (e) => {
+          const on = e.target.checked;
+          for (const i of built ? GROUPS[q.group] : [sq]) on ? set.add(i) : set.delete(i);
+          if (built) drawComposer();
+        } }),
+        h('i', { style: { background: gcol(q) } }), q.name, bldTag(sq), v.props[sq].mortgaged ? h('small', {}, ' (ipotekli)') : '');
     }));
   };
   const myCards = v.players[me].cards.length, theirCards = v.players[T.to].cards.length;

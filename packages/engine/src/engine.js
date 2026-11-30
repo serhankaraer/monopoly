@@ -234,8 +234,8 @@ function tradeItemsError(s, pid, side, items) {
     seen.add(sq);
     if (s.props[sq].owner !== pid) return `${SQUARES[sq].name} sana ait değil.`;
     const q = SQUARES[sq];
-    if (q.type === 'street' && groupHouses(s, q.group).some((h) => h > 0)) {
-      return `${q.name} grubunda bina var; önce binaları sat.`;
+    if (q.type === 'street' && groupHouses(s, q.group).some((h) => h > 0) && !GROUPS[q.group].every((i) => (items.props || []).includes(i))) {
+      return `${q.name} grubunda bina var; takasa grubun tüm mülkleri birlikte konmalı.`;
     }
   }
   if (!Number.isInteger(items.cash) || items.cash < 0) return 'Geçersiz para tutarı.';

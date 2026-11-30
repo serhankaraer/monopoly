@@ -92,6 +92,7 @@ export function portfolioValue(s, who, own, P, ctx) {
     const cnt = list.filter((i) => own(i) === who).length;
     const mort = pr.mortgaged ? 0.6 : 1;
     let v = q.price * m * 0.8 * (pr.mortgaged ? 0.65 : 1);
+    if (q.type === 'street' && pr.houses > 0) v += q.house * pr.houses * m * 0.85; // uzerindeki binalarin degeri
     let income = 0;
     if (q.type === 'street') {
       const full = cnt === L;

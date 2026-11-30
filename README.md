@@ -64,3 +64,5 @@ alacaklıya (banka ise müzayedeye) devredilir ve ekranda duyurulur.
 ## Sunucu ortam değişkenleri
 
 PORT (3000), BOT_DELAY_SCALE (bot düşünme süresi çarpanı, test için), TIME_SCALE (oyun süresi çarpanı, test için)
+
+Takasta ev/otel olan bir renk grubu ancak grubun tüm mülkleri birlikte konarak takas edilebilir; binalar mülklerle birlikte el değiştirir.

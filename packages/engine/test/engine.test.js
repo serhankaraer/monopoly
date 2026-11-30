@@ -397,7 +397,7 @@ test('takas: teklif, sure duraklatma, kabul', () => {
   assert.equal(s.deadline, T0 + 5_000 + 20_000 - 0); // kalan 20 sn geri yuklendi
 });
 
-test('takas: bina olan gruptan mulk verilemez; reddet ve geri cek', () => {
+test('takas: bina olan gruptan mulk tek basina verilemez; reddet ve geri cek', () => {
   let s = mk(2, {}, 4);
   const a = s.current;
   const b = 1 - a;
@@ -1182,4 +1182,22 @@ test('ek kart: ucretsiz tapu, kira iadesi ve bagis', () => {
   let x = xs(7, { freeParkingJackpot: true }); const a6 = x.current;
   x = drawAt(x, a6, 17, 'chest', 'y19').state;
   assert.equal(x.pool, 40 * 50000);
+});
+
+test('takas: binali renk grubu ancak tum mulkleriyle, binalar gecerek takas edilir', () => {
+  let s = mk(2, {}, 5);
+  s.settings.houseRules.tradeLock = false;
+  const a = s.current, b = 1 - a;
+  give(s, a, [1, 3]);
+  s.props[1].houses = 2; s.props[3].houses = 1;
+  const off = (props) => ({ type: 'TRADE_PROPOSE', to: b, give: { cash: 0, props, jailCards: 0 }, get: { cash: 0, props: [], jailCards: 0 } });
+  assert.ok(validate(s, a, off([1])));
+  assert.ok(validate(s, a, off([3])));
+  assert.equal(validate(s, a, off([1, 3])), null);
+  s = act(s, a, off([1, 3])).state;
+  s = act(s, b, { type: 'TRADE_ACCEPT' }).state;
+  assert.equal(s.props[1].owner, b);
+  assert.equal(s.props[3].owner, b);
+  assert.equal(s.props[1].houses, 2);
+  assert.equal(s.props[3].houses, 1);
 });

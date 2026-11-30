@@ -789,13 +789,15 @@ test('bina stoku ayari: standart ile 1,5 kati arasi', () => {
   assert.equal(mk(2).housesLeft, 32);
 });
 
-test('kart carpani: en yuksek bina seviyesine gore (bina yok x1 ... otel x6)', () => {
+test('kart carpani: en yuksek bina seviyesine gore (bina yok x1, 1 ev x1,5 ... otel x3,5)', () => {
   const base = mk(2, { houseRules: { cardMult: true } }, 3);
   assert.equal(cardMultiplier(base), 1);
   base.props[1].houses = 2;
-  assert.equal(cardMultiplier(base), 3);
+  assert.equal(cardMultiplier(base), 2);
+  base.props[1].houses = 1;
+  assert.equal(cardMultiplier(base), 1.5);
   base.props[3].houses = 5;
-  assert.equal(cardMultiplier(base), 6);
+  assert.equal(cardMultiplier(base), 3.5);
   const off = mk(2, {}, 3);
   off.props[3].houses = 5;
   assert.equal(cardMultiplier(off), 1);
@@ -807,8 +809,8 @@ test('kart carpani: en yuksek bina seviyesine gore (bina yok x1 ... otel x6)', (
   s.players[a].pos = 4;
   const c0 = s.players[a].cash;
   const r = act(s, a, { type: 'ROLL' }, T0, [1, 2]); // 4 + 3 = 7 (Sans)
-  assert.equal(r.state.players[a].cash, c0 + 150 * 50000 * 6);
-  assert.match(r.events.find((e) => e.t === 'card').msg, /×6/);
+  assert.equal(r.state.players[a].cash, c0 + 150 * 50000 * 3.5);
+  assert.match(r.events.find((e) => e.t === 'card').msg, /×3,5/);
 });
 
 test('takasta kira muafiyeti: acik kural, en fazla 5 tur, kira odenmez ve sure biter', () => {
@@ -941,11 +943,11 @@ test('ek kart: hirsizlik, mevduat, sponsorluk, kart carpani ile', () => {
   assert.equal(t.players[a2].cash, 205_000_000);
   // carpanli
   let u = xs(3, { cardMult: true }); const a3 = u.current;
-  u.props[3].houses = 1; // x2
+  u.props[3].houses = 1; // x1,5
   give(u, a3, [1, 5]);
   u.players[a3].cash = 1_000_000;
   u = drawAt(u, a3, 7, 'chance', 'x10').state;
-  assert.equal(u.players[a3].cash, 1_000_000 + 5 * 50000 * 2 * 2);
+  assert.equal(u.players[a3].cash, 1_000_000 + 5 * 50000 * 1.5 * 2);
 });
 
 test('ek kart: bina ruhsati secimle bedava bina, yikma, set yoksa baz tutar', () => {
@@ -1118,13 +1120,13 @@ test('ek kart: emlak vergisi, dayanisma, mirasyedi, vergi affi, af, sponsorluk, 
   assert.equal(z.players[a8].cash, c8 - 2 * 10 * 50000);
 });
 
-test('ek kart: piyango ve kart carpani (otel x6)', () => {
+test('ek kart: piyango ve kart carpani (otel x3,5)', () => {
   let s = xs(7, { cardMult: true }); const a = s.current;
   s.props[3].houses = 5;
   const c = s.players[a].cash;
   const r = drawAt(s, a, 17, 'chest', 'y14');
   const won = r.events.some((e) => e.t === 'gain');
-  assert.equal(r.state.players[a].cash, won ? c + 150 * 50000 * 6 : c);
+  assert.equal(r.state.players[a].cash, won ? c + 150 * 50000 * 3.5 : c);
   // iflasta saklanan kartlar desteye doner
   let t = xs(); const a2 = t.current;
   t.players[a2].held.push({ deck: 'chance', id: 'x1', kind: 'rentFree' });

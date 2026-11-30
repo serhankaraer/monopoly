@@ -1111,21 +1111,23 @@ function land(s, pid, now, ev, ctx) {
   }
 }
 
-// Kart carpani: acik ise tahtadaki en yuksek bina seviyesine gore (bina yok x1 ... otel x6).
+// Kart carpani: acik ise tahtadaki en yuksek bina seviyesine gore (bina yok x1, 1 ev x1,5, 2 ev x2 ... otel x3,5).
 export function cardMultiplier(s) {
   if (!rules(s).cardMult) return 1;
   let mx = 0;
   for (const i of PROP_SQUARES) mx = Math.max(mx, s.props[i].houses || 0);
-  return 1 + mx;
+  return 1 + mx * 0.5;
 }
+const MK = (s, x, km) => Math.round(M(s, x) * km);
+const kmTxt = (km) => String(km).replace('.', ',');
 
 export function cardText(s, card, km = 1) {
   const e = card.eff;
   return card.text
-    .replace('{a}', fmt(M(s, e.amt || 0) * km))
-    .replace('{h}', fmt(M(s, e.house || 0) * km))
-    .replace('{o}', fmt(M(s, e.hotel || 0) * km))
-    .replace('{c}', fmt((e.k === 'wealthTax' ? s.settings.startCash * s.settings.mult : M(s, e.cap || 0)) * km));
+    .replace('{a}', fmt(MK(s, e.amt || 0, km)))
+    .replace('{h}', fmt(MK(s, e.house || 0, km)))
+    .replace('{o}', fmt(MK(s, e.hotel || 0, km)))
+    .replace('{c}', fmt(Math.round((e.k === 'wealthTax' ? s.settings.startCash * s.settings.mult : M(s, e.cap || 0)) * km)));
 }
 
 function drawCard(s, pid, deckName, now, ev) {
@@ -1135,7 +1137,7 @@ function drawCard(s, pid, deckName, now, ev) {
   const card = CARD_BY_ID[id];
   const km = cardMultiplier(s);
   const text = cardText(s, card, km);
-  say(s, ev, { t: 'card', pid, deck: deckName, card: id, text, mult: km, msg: `${p.name} ${deckName === 'chance' ? 'Şans' : 'Kamu Fonu'} kartı çekti: ${text}${km > 1 ? ` (bina çarpanı ×${km})` : ''}` });
+  say(s, ev, { t: 'card', pid, deck: deckName, card: id, text, mult: km, msg: `${p.name} ${deckName === 'chance' ? 'Şans' : 'Kamu Fonu'} kartı çekti: ${text}${km > 1 ? ` (bina çarpanı ×${kmTxt(km)})` : ''}` });
   const e = card.eff;
   if (e.k === 'jailCard') p.cards.push({ deck: deckName, id });
   else if (e.k === 'hold') p.held.push({ deck: deckName, id, kind: e.kind });
@@ -1169,11 +1171,11 @@ function drawCard(s, pid, deckName, now, ev) {
       return land(s, pid, now, ev, {});
     }
     case 'gain':
-      p.cash += M(s, e.amt) * km;
-      say(s, ev, { t: 'gain', pid, amt: M(s, e.amt) * km, msg: `${p.name} bankadan ${fmt(M(s, e.amt) * km)} aldı.` });
+      p.cash += MK(s, e.amt, km);
+      say(s, ev, { t: 'gain', pid, amt: MK(s, e.amt, km), msg: `${p.name} bankadan ${fmt(MK(s, e.amt, km))} aldı.` });
       return;
     case 'pay':
-      return charge(s, pid, null, M(s, e.amt) * km, 'kart', ev);
+      return charge(s, pid, null, MK(s, e.amt, km), 'kart', ev);
     case 'jail':
       return sendToJail(s, pid, ev);
     case 'jailCard':
@@ -1183,15 +1185,15 @@ function drawCard(s, pid, deckName, now, ev) {
       for (const sq of ownedSquares(s, pid)) {
         const pr = s.props[sq];
         if (SQUARES[sq].type !== 'street') continue;
-        total += (pr.houses === 5 ? M(s, e.hotel) : pr.houses * M(s, e.house)) * km;
+        total += Math.round((pr.houses === 5 ? M(s, e.hotel) : pr.houses * M(s, e.house)) * km);
       }
       return charge(s, pid, null, total, 'tamir', ev);
     }
     case 'payEach':
-      for (const o of alive(s)) if (o.id !== pid) charge(s, pid, o.id, M(s, e.amt) * km, 'kart', ev);
+      for (const o of alive(s)) if (o.id !== pid) charge(s, pid, o.id, MK(s, e.amt, km), 'kart', ev);
       return;
     case 'collectEach':
-      for (const o of alive(s)) if (o.id !== pid) charge(s, o.id, pid, M(s, e.amt) * km, 'kart', ev);
+      for (const o of alive(s)) if (o.id !== pid) charge(s, o.id, pid, MK(s, e.amt, km), 'kart', ev);
       return;
     case 'hold':
       return;
@@ -1269,7 +1271,7 @@ function poorest(s, ids) {
 
 function extraCard(s, pid, e, km, now, ev) {
   const p = P(s, pid);
-  const A = M(s, e.amt || 0) * km;
+  const A = MK(s, e.amt || 0, km);
   const others = alive(s).filter((o) => o.id !== pid).map((o) => o.id);
   switch (e.k) {
     case 'stock':
@@ -1295,9 +1297,9 @@ function extraCard(s, pid, e, km, now, ev) {
       movePlayer(s, pid, e.n, now, ev);
       return land(s, pid, now, ev, {});
     case 'pctLose':
-      return charge(s, pid, null, Math.min(Math.floor(p.cash * e.pct), M(s, e.cap) * km), 'kart', ev);
+      return charge(s, pid, null, Math.min(Math.floor(p.cash * e.pct), MK(s, e.cap, km)), 'kart', ev);
     case 'pctGain':
-      return gainCash(s, pid, Math.min(Math.floor(p.cash * e.pct), M(s, e.cap) * km), ev, 'mevduat faizi');
+      return gainCash(s, pid, Math.min(Math.floor(p.cash * e.pct), MK(s, e.cap, km)), ev, 'mevduat faizi');
     case 'perProp':
       return gainCash(s, pid, A * ownedSquares(s, pid).length, ev, 'sponsorluk');
     case 'build':
@@ -1333,7 +1335,7 @@ function extraCard(s, pid, e, km, now, ev) {
       return gainCash(s, who, A, ev, 'dayanışma fonu');
     }
     case 'wealthTax':
-      return charge(s, pid, null, Math.min(Math.floor(netWorth(s, pid) * e.pct), s.settings.startCash * s.settings.mult * km), 'servet vergisi', ev);
+      return charge(s, pid, null, Math.min(Math.floor(netWorth(s, pid) * e.pct), Math.round(s.settings.startCash * s.settings.mult * km)), 'servet vergisi', ev);
     case 'strike':
       p.strike = true;
       return;

@@ -56,7 +56,7 @@ Oyuncu sayısı 2-6 · başlangıç parası · para çarpanı (varsayılan ×50.
 
 Ev kuralları: Ücretsiz Otopark havuzu · Kodes'tekiler kira alır · Başlangıç'a tam inene çift maaş · eşit yapılaşma ·
 ilk turda mülk almama · müzayede · takas kilidi · **ayak basılan renk grubuna yapılaşma (varsayılan açık)** ·
-**kart tutarı bina çarpanı** (ev yok ×1 … otel ×6, varsayılan kapalı) · **takasta kira muafiyeti** (en fazla 5 tur, varsayılan kapalı) · **ek Şans/Kamu Fonu kartları** (her desteye 16 ek kart, varsayılan kapalı; saklanan kira/vergi/indirim kartları, borsa, bina ruhsatı, servet vergisi vb.).
+**kart tutarı bina çarpanı** (ev yok ×1, 1 ev ×1,5, 2 ev ×2 … otel ×3,5, varsayılan kapalı) · **takasta kira muafiyeti** (en fazla 5 tur, varsayılan kapalı) · **ek Şans/Kamu Fonu kartları** (her desteye 16 ek kart, varsayılan kapalı; saklanan kira/vergi/indirim kartları, borsa, bina ruhsatı, servet vergisi vb.).
 
 Borcunu tüm varlığıyla (nakit + ipotek + bina satışı) bile ödeyemeyen oyuncu kademeli satış olmadan anında iflas eder; varlıkları
 alacaklıya (banka ise müzayedeye) devredilir ve ekranda duyurulur.

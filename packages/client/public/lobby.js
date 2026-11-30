@@ -14,7 +14,7 @@ const RULE_LABELS = {
   noBuyFirstLap: 'İlk turda mülk satın alınamaz',
   tradeLock: 'Mülklerin %70\'i satın alınana (ya da bir renk seti tamamlanana) kadar takas kapalı',
   buildOnLand: 'Yalnızca ayak bastığın renk grubuna bina yapılır, her arsaya tur başına en fazla bir ev/otel',
-  cardMult: 'Şans/Kamu Fonu kart tutarları, tahtadaki en yüksek bina seviyesiyle çarpılır (ev yok ×1 … otel ×6)',
+  cardMult: 'Şans/Kamu Fonu kart tutarları, tahtadaki en yüksek bina seviyesiyle çarpılır (ev yok ×1, 1 ev ×1,5, 2 ev ×2 … otel ×3,5)',
   rentExempt: 'Takasa kira muafiyeti (en fazla 5 tur) eklenebilir',
   extraCards: 'Ek Şans ve Kamu Fonu kartları (her desteye 16 ek kart; kira kartı, borsa, bina ruhsatı, servet vergisi…)',
 };
